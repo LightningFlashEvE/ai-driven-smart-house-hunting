@@ -1,0 +1,5 @@
+node_modules/
+.env
+data/*.sqlite
+data/ai-settings.json
+npm-debug.log*

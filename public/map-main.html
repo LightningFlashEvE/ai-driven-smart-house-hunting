@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>深圳文昌南街租房地图 | 单间与两房一厅一卫</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script>
+  window._AMapSecurityConfig = {
+    securityJsCode: "75145cf6c59c608013e3bdf934d83681"
+  };
+</script>
+<script src="https://webapi.amap.com/maps?v=2.0&key=cb886bebf84deb99c0feb9076b252398&plugin=AMap.LineSearch,AMap.Geocoder"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+<style>
+  :root { --bg-deep:#0a0f1a; --bg-card:#111827; --bg-card-hover:#1a2332; --accent-green:#00e676; --accent-teal:#00bfa5; --accent-orange:#ff9100; --accent-red:#ff5252; --accent-blue:#448aff; --accent-purple:#b388ff; --accent-yellow:#ffd740; --text-primary:#e8eaf6; --text-secondary:#90a4ae; --text-dim:#546e7a; --border-color:#1e3a5f; --glow-green:rgba(0,230,118,.3); --glow-teal:rgba(0,191,165,.3);}
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Noto Sans SC',sans-serif;background:var(--bg-deep);color:var(--text-primary);min-height:100vh;overflow:hidden}
+  .app-container{display:flex;flex-direction:column;height:100vh}
+  .header{padding:12px 20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border-color);background:rgba(17,24,39,.95)}
+  .header-left{display:flex;align-items:center;gap:10px}
+  .logo-icon{width:34px;height:34px;background:linear-gradient(135deg,var(--accent-teal),var(--accent-green));border-radius:9px;display:flex;align-items:center;justify-content:center}
+  .header-title{font-size:18px;font-weight:700;background:linear-gradient(135deg,var(--accent-green),var(--accent-teal));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+  .header-subtitle{font-size:11px;color:var(--text-secondary)}
+  .main-content{display:flex;flex:1;overflow:hidden}
+  .map-area{flex:1;position:relative}
+  #map{width:100%;height:100%}
+  .leaflet-control-zoom a{background:var(--bg-card)!important;color:var(--text-primary)!important;border-color:var(--border-color)!important}
+  .leaflet-control-zoom{display:none!important}
+  .leaflet-control-attribution{display:none!important}
+  .range-label{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1000;background:rgba(17,24,39,.92);padding:6px 16px;border-radius:16px;border:1px solid var(--accent-teal);font-size:12px;color:var(--accent-teal)}
+  .layout-switch{
+    position:absolute;
+    top:10px;
+    left:12px;
+    z-index:1000;
+    display:flex;
+    gap:6px;
+    padding:6px;
+    border-radius:10px;
+    background:rgba(17,24,39,.92);
+    border:1px solid var(--border-color);
+  }
+  .layout-btn{
+    border:1px solid var(--border-color);
+    background:transparent;
+    color:var(--text-secondary);
+    border-radius:8px;
+    padding:5px 10px;
+    font-size:12px;
+    cursor:pointer;
+  }
+  .layout-btn.active{
+    color:#0a0f1a;
+    border-color:transparent;
+    background:linear-gradient(135deg,var(--accent-teal),var(--accent-green));
+    font-weight:700;
+  }
+  .legend{position:absolute;bottom:16px;left:16px;z-index:1000;background:rgba(17,24,39,.92);padding:12px 16px;border-radius:10px;border:1px solid var(--border-color);font-size:11px;max-width:280px}
+  .legend-title{font-weight:700;margin-bottom:6px;font-size:12px}
+  .legend-item{display:flex;align-items:center;gap:7px;margin-bottom:4px;color:var(--text-secondary)}
+  .legend-dot{width:9px;height:9px;border-radius:50%;flex-shrink:0}
+  .legend-sep{border-top:1px solid var(--border-color);margin:6px 0}
+  .legend-note{font-size:9px;color:var(--text-dim);line-height:1.4;margin-top:6px}
+  .radar-source{
+    position:absolute;
+    top:56px;
+    right:12px;
+    z-index:1000;
+    width:min(360px,calc(100vw - 24px));
+    max-height:calc(100vh - 90px);
+    overflow:auto;
+    border:1px solid var(--border-color);
+    border-radius:10px;
+    background:rgba(17,24,39,.94);
+    padding:10px;
+  }
+  .radar-source.closed{
+    display:none;
+  }
+  .radar-toggle-dot{
+    position:absolute;
+    top:56px;
+    right:12px;
+    z-index:1001;
+    width:14px;
+    height:14px;
+    border-radius:50%;
+    border:0;
+    background:#22c55e;
+    box-shadow:0 0 10px rgba(34,197,94,.7);
+    cursor:pointer;
+    padding:0;
+  }
+  .radar-toggle-dot.open{
+    width:auto;
+    height:auto;
+    border-radius:999px;
+    padding:4px 10px;
+    background:rgba(17,24,39,.94);
+    border:1px solid var(--border-color);
+    color:var(--text-primary);
+    box-shadow:none;
+    font-size:11px;
+    font-weight:700;
+  }
+  .price-mask-toggle-btn{
+    position:absolute;
+    top:88px;
+    left:12px;
+    z-index:1001;
+    border-radius:999px;
+    padding:4px 10px;
+    background:rgba(17,24,39,.94);
+    border:1px solid var(--border-color);
+    color:var(--text-primary);
+    font-size:11px;
+    font-weight:700;
+    cursor:pointer;
+  }
+  .radar-source h3{margin:0;font-size:13px;color:var(--accent-yellow)}
+  .radar-meta{margin-top:4px;font-size:11px;color:var(--text-secondary)}
+  .radar-list{margin-top:8px;display:grid;gap:8px}
+  .radar-item{border:1px solid var(--border-color);border-radius:8px;padding:8px;background:rgba(15,23,42,.65)}
+  .radar-item-top{display:flex;justify-content:space-between;gap:8px}
+  .radar-item-title{font-size:12px;font-weight:700;color:var(--text-primary)}
+  .radar-item-score{font-size:11px;color:var(--accent-green);white-space:nowrap}
+  .radar-item-desc{margin-top:4px;font-size:11px;line-height:1.5;color:var(--text-secondary)}
+  .radar-empty{margin-top:8px;font-size:11px;color:var(--text-dim)}
+  .loc-label{white-space:nowrap;font-size:10px;font-weight:500;padding:1px 5px;border-radius:3px;pointer-events:none}
+  .loc-metro{background:rgba(68,138,255,.75);color:#fff}.loc-landmark{background:rgba(255,215,64,.65);color:#333}.loc-mall{background:rgba(179,136,255,.7);color:#fff}.loc-park{background:rgba(0,200,83,.6);color:#fff}
+  .loc-district{background:rgba(144,164,174,.45);color:#cfd8dc;font-size:12px;font-weight:700;letter-spacing:2px}
+  .metro-line-label{
+    background:rgba(17,24,39,.9);
+    border:1px solid #334155;
+    color:#e2e8f0;
+    border-radius:999px;
+    padding:2px 8px;
+    font-size:11px;
+    font-weight:700;
+    white-space:nowrap;
+  }
+  .focus-landmark-label{
+    background: rgba(250, 204, 21, 0.92);
+    border: 1px solid #f59e0b;
+    color: #111827;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
+    box-shadow: 0 0 16px rgba(250, 204, 21, 0.55);
+  }
+  .focus-landmark-dot{
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #f59e0b;
+    border: 3px solid #fff;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7);
+    animation: focusPulse 1.8s infinite;
+  }
+  @keyframes focusPulse {
+    0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.65); }
+    70% { box-shadow: 0 0 0 16px rgba(245, 158, 11, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+  }
+  .metro-station-focus-dot{
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    box-shadow: 0 0 10px rgba(255,255,255,0.35);
+  }
+  .metro-station-focus-label{
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font-size: 11px;
+    font-weight: 800;
+    color: #111827;
+    white-space: nowrap;
+    text-shadow: 0 1px 2px rgba(255,255,255,0.9);
+  }
+  .price-zone-label{white-space:nowrap;font-size:11px;font-weight:700;padding:3px 8px;border-radius:4px;pointer-events:none}
+  .custom-marker{display:flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid rgba(255,255,255,.3);font-size:11px;font-weight:900;color:#0a0f1a}
+  .marker-high{background:#ef4444}
+  .marker-mid-high{background:#facc15}
+  .marker-mid-low{background:#3b82f6}
+  .marker-low{background:#22c55e}
+  .center-marker{width:16px;height:16px;border-radius:50%;background:var(--accent-red);border:3px solid #fff;box-shadow:0 0 18px rgba(255,82,82,.5)}
+  .leaflet-popup-content-wrapper{background:var(--bg-card)!important;border:1px solid var(--border-color)!important;border-radius:10px!important;color:var(--text-primary)!important}
+  .popup-content{min-width:240px;padding:2px}.popup-name{font-size:14px;font-weight:700;margin-bottom:5px}.popup-price{font-size:20px;font-weight:900;color:var(--accent-green);margin-bottom:6px}.popup-price span{font-size:11px;color:var(--text-dim);font-weight:400}
+  .popup-info{font-size:11px;color:var(--text-secondary);line-height:1.8}.popup-tips,.popup-source,.popup-nearby{margin-top:6px;padding-top:6px;font-size:10px;line-height:1.6;border-top:1px solid var(--border-color)}
+  .popup-source{font-size:9px;color:var(--accent-yellow);border-top:1px dashed var(--border-color)}.popup-tips{color:var(--accent-teal)}.popup-nearby{color:var(--accent-yellow)}
+</style>
+</head>
+<body>
+<div class="app-container">
+  <header class="header">
+    <div class="header-left">
+      <div class="logo-icon">🗺️</div>
+      <div>
+        <a class="header-title" href="https://github.com/LightningFlashEvE/ai-driven-smart-house-hunting" target="_blank" rel="noopener noreferrer">AI驱动的智能看房</a>
+        <div class="header-subtitle">地图优先展示，雷达功能由主应用侧边面板提供</div>
+      </div>
+    </div>
+  </header>
+  <div class="main-content">
+    <div class="map-area">
+      <div class="layout-switch" id="layoutSwitch">
+        <button class="layout-btn" data-layout="单房">单房</button>
+        <button class="layout-btn active" data-layout="两室一卫">两室一卫</button>
+        <button class="layout-btn" data-layout="两室一厅一卫">两室一厅一卫</button>
+      </div>
+      <button id="aiOverlayToggleBtn" class="price-mask-toggle-btn" type="button">隐藏房源标记</button>
+      <div id="map"></div>
+      <div class="legend">
+        <div class="legend-title">📊 价格区域圈说明</div>
+        <div class="legend-item"><div class="legend-dot" style="background:rgba(239,68,68,0.35);border:2px solid #ef4444"></div> 红：最贵挡位</div>
+        <div class="legend-item"><div class="legend-dot" style="background:rgba(250,204,21,0.35);border:2px solid #facc15"></div> 黄：次高挡位</div>
+        <div class="legend-item"><div class="legend-dot" style="background:rgba(59,130,246,0.35);border:2px solid #3b82f6"></div> 蓝：次低挡位</div>
+        <div class="legend-item"><div class="legend-dot" style="background:rgba(34,197,94,0.35);border:2px solid #22c55e"></div> 绿：最便宜挡位</div>
+        <div class="legend-sep"></div>
+        <div class="legend-title">🚇 重点通勤线</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#22c55e"></div> 2号线（侨城北）</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#ef4444"></div> 1号线（侨城东）</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#8b5cf6"></div> 7号线（西丽/西丽湖）</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#14b8a6"></div> 5号线（兴东）</div>
+      </div>
+      <button id="radarToggleDot" class="radar-toggle-dot" type="button" title="打开房源信息"></button>
+      <section class="radar-source closed" id="radarSource">
+        <h3>📡 雷达信息源</h3>
+        <div class="radar-meta" id="radarMeta">正在加载雷达数据...</div>
+        <div class="radar-list" id="radarList"></div>
+      </section>
+    </div>
+  </div>
+</div>
+<script>
+const CENTER=[22.5382,113.9855];
+const COMPANY_CENTER=[22.5379,113.9866];
+// 西乡参考点（偏西侧地铁片区），用于确定最大圈边界
+const XIXIANG_REF=[22.5486,113.8768];
+const priceZones=[
+  {
+    name:"华侨城创意园周边",lat:22.538,lng:113.986,distance:.2,metro:"2号线侨城北站/1号线侨城东站",radius:800,nearby:"OCT创意园",
+    source:"参考58同城华侨城/侨城北两居挂牌样本（用于预算锚点）",
+    refs:[{name:"58同城华侨城两室一厅",url:"https://mob.58.com/zf/sz/ssc-3/huaqiaocheng/"},{name:"58同城侨城北周边",url:"https://mob.58.com/zf/sz/ditie/line2/"},],
+    layoutPrices:{"单房":{min:1500,max:2600},"两室一卫":{min:5200,max:7600},"两室一厅一卫":{min:5800,max:8600}}
+  },
+  {
+    name:"白石洲沙河片区",lat:22.533,lng:113.968,distance:1.8,metro:"1号线白石洲站",radius:1200,nearby:"世界之窗",
+    source:"58同城白石洲2室1厅样本：2800-4180；安居客白石洲两房样本补充",
+    refs:[{name:"58白石洲租金走势",url:"https://mob.58.com/zujin/sz-baishizhou/yishi/"},{name:"安居客白石洲租房",url:"https://m.anjuke.com/sz/hezu-zufang/nanshan-q-baishizhou/"}],
+    layoutPrices:{"单房":{min:1300,max:2000},"两室一卫":{min:2800,max:4200},"两室一厅一卫":{min:3200,max:4800}}
+  },
+  {
+    name:"大冲新城花园",lat:22.539,lng:113.951,distance:3.4,metro:"1号线高新园站",radius:1000,nearby:"万象天地",
+    source:"科技园/高新园两居挂牌样本，品牌公寓与小区整租并存",
+    refs:[{name:"58同城高新园两室一厅",url:"https://mob.58.com/zf/sz/ssc-3/gaoxinyuan/"},{name:"贝壳南山公寓",url:"https://m.ke.com/chuzu/sz/apartment/nanshanqu/ama4/"}],
+    layoutPrices:{"单房":{min:1800,max:3200},"两室一卫":{min:6200,max:9200},"两室一厅一卫":{min:7000,max:10500}}
+  },
+  {
+    name:"桃源村片区",lat:22.555,lng:113.962,distance:2.5,metro:"7号线桃源村站",radius:1100,nearby:"塘朗山公园",
+    source:"58同城桃源村/大学城两居挂牌样本",
+    refs:[{name:"58同城桃源村两室一厅",url:"https://mob.58.com/zf/sz/ssc-3/taoyuancun/"},{name:"58同城大学城两室一厅",url:"https://mob.58.com/zf/sz/ssc-3/daxuecheng/"}],
+    layoutPrices:{"单房":{min:1200,max:1900},"两室一卫":{min:4200,max:6500},"两室一厅一卫":{min:4800,max:7300}}
+  },
+  {
+    name:"塘朗村/宝能城",lat:22.585,lng:113.975,distance:5.2,metro:"5号线塘朗站",radius:1300,nearby:"塘朗城",
+    source:"58同城塘朗/留仙洞两居挂牌样本",
+    refs:[{name:"58同城塘朗两室一厅",url:"https://mob.58.com/zf/sz/ssc-3/tanglang/"},{name:"58同城留仙洞两室一厅",url:"https://mob.58.com/zf/sz/ssc-3/liuxiandong/"}],
+    layoutPrices:{"单房":{min:1100,max:1700},"两室一卫":{min:3600,max:5600},"两室一厅一卫":{min:4200,max:6400}}
+  },
+  {
+    name:"西丽片区",lat:22.568,lng:113.955,distance:4,metro:"5/7号线西丽站",radius:1400,nearby:"深圳大学城",
+    source:"58同城西丽两室一厅样本：2300-5500（随装修与小区差异明显）",
+    refs:[{name:"58西丽两室一厅",url:"https://mob.58.com/zf/sz/ssc-3/xililu/"},{name:"58西丽二室租金走势",url:"https://mob.58.com/zujin/sz-xililu/ershi/"}],
+    layoutPrices:{"单房":{min:1200,max:1800},"两室一卫":{min:3000,max:5500},"两室一厅一卫":{min:3600,max:6200}}
+  },
+  {
+    name:"宝安翻身片区",lat:22.56,lng:113.885,distance:10.2,metro:"5号线翻身站",radius:1200,nearby:"壹方城",
+    source:"58同城翻身地铁站两室一厅样本：2400-4080（自建/电梯/小区差异）",
+    refs:[{name:"58宝体/翻身两室一厅",url:"https://mob.58.com/zf/sz/ssc-3/baotisz/"},{name:"58翻身两室一厅(PC)",url:"https://sz.zf.58.com/ssc-3/baotisz/"}],
+    layoutPrices:{"单房":{min:1000,max:1600},"两室一卫":{min:2400,max:4100},"两室一厅一卫":{min:2800,max:4600}}
+  }
+];
+let currentLayout = "两室一卫";
+const ENABLE_STATIC_PRICE_ZONES = false;
+const colorTiers = [
+  { marker: "marker-high", color: "#ef4444", fillColor: "rgba(239,68,68,0.25)" },
+  { marker: "marker-mid-high", color: "#facc15", fillColor: "rgba(250,204,21,0.25)" },
+  { marker: "marker-mid-low", color: "#3b82f6", fillColor: "rgba(59,130,246,0.25)" },
+  { marker: "marker-low", color: "#22c55e", fillColor: "rgba(34,197,94,0.25)" }
+];
+const zoneLayers = [];
+const aiZoneLayers = [];
+const geocodeCache = new Map();
+let latestAiRows = [];
+let isAiOverlayVisible = true;
+const companyMarkers = new Map();
+const map=L.map("map",{center:CENTER,zoom:12,zoomControl:true,attributionControl:false});
+L.tileLayer("https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}",{subdomains:["1","2","3","4"],maxZoom:18}).addTo(map);
+L.marker(CENTER,{icon:L.divIcon({className:"",html:'<div class="center-marker"></div>',iconSize:[16,16],iconAnchor:[8,8]})}).addTo(map).bindPopup('<div class="popup-content"><div class="popup-name">📍 您的地址</div><div class="popup-info">文昌南街9号东部工业区A2栋202</div></div>');
+
+function haversineMeters([lat1, lng1], [lat2, lng2]) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// 加 6% 余量，避免视觉投影误差导致外环看起来未覆盖到边界
+const maxRadiusToXixiang = haversineMeters(COMPANY_CENTER, XIXIANG_REF) * 1.06;
+const ringRadii = [
+  Math.round(maxRadiusToXixiang * 0.25),
+  Math.round(maxRadiusToXixiang * 0.5),
+  Math.round(maxRadiusToXixiang * 0.75),
+  Math.round(maxRadiusToXixiang)
+];
+const ringColors = ["#ef4444", "#f97316", "#facc15", "#22c55e"];
+
+ringRadii.forEach((radius, index) => {
+  L.circle(COMPANY_CENTER, {
+    radius,
+    color: ringColors[index],
+    weight: 1.2 + index * 0.5,
+    dashArray: index === ringRadii.length - 1 ? "8,6" : "4,8",
+    fillColor: "transparent",
+    fillOpacity: 0,
+    opacity: 0.5 + index * 0.15
+  }).addTo(map);
+
+  const km = (radius / 1000).toFixed(1);
+  const labelLat = COMPANY_CENTER[0] + radius / 111000;
+  L.marker([labelLat, COMPANY_CENTER[1]], {
+    icon: L.divIcon({
+      className: "metro-line-label",
+      html: `${index + 1}圈 · ${km}km`,
+      iconAnchor: [28, 10]
+    }),
+    interactive: false
+  }).addTo(map);
+});
+const locations={metro:[{name:"侨城北",lat:22.5431,lng:113.9795},{name:"侨城东",lat:22.5415,lng:113.9920}],landmarks:[{name:"世界之窗",lat:22.5348,lng:113.9747},{name:"OCT创意园",lat:22.5385,lng:113.9860}]};
+locations.metro.forEach(loc=>L.marker([loc.lat,loc.lng],{icon:L.divIcon({className:"loc-label loc-metro",html:`🚇 ${loc.name}`,iconAnchor:[30,7]}),interactive:false}).addTo(map));
+locations.landmarks.forEach(loc=>L.marker([loc.lat,loc.lng],{icon:L.divIcon({className:"loc-label loc-landmark",html:`📍 ${loc.name}`,iconAnchor:[30,7]}),interactive:false}).addTo(map));
+
+// 重点突出：通过高德 LineSearch 获取真实地铁线轨迹（非手工直线）
+const metroHighlightLayers = [];
+
+function addMetroPath(path, color, glowColor) {
+  if (!path || !path.length) return;
+  const latlngs = path
+    .map((p) => [p.lat, p.lng])
+    .filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  if (latlngs.length < 2) return;
+
+  const main = L.polyline(latlngs, {
+    color,
+    weight: 6,
+    opacity: 0.9,
+    lineJoin: "round"
+  }).addTo(map);
+  const glow = L.polyline(latlngs, {
+    color: glowColor,
+    weight: 10,
+    opacity: 0.22,
+    lineJoin: "round"
+  }).addTo(map);
+  metroHighlightLayers.push(main, glow);
+}
+
+function extractPolylinePath(lineResult, preferredStationName) {
+  const lines = lineResult?.lineInfo || [];
+  if (!lines.length) return [];
+  const lineWithStation = lines.find((line) =>
+    (line?.via_stops || []).some((stop) => stop.name === preferredStationName)
+  );
+  const chosenLine = lineWithStation || lines[0];
+  return chosenLine?.path || [];
+}
+
+function renderFocusedMetroStations(stops, lineName, color) {
+  if (!Array.isArray(stops)) return;
+  const maxDistanceDeg = 0.075; // 约 8km 范围内，避免地图过载
+  stops.forEach((stop) => {
+    const lat = stop?.location?.lat;
+    const lng = stop?.location?.lng;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (Math.abs(lat - CENTER[0]) > maxDistanceDeg || Math.abs(lng - CENTER[1]) > maxDistanceDeg) return;
+
+    L.marker([lat, lng], {
+      icon: L.divIcon({
+        className: "",
+        html: `<div class="metro-station-focus-dot" style="background:${color};border:2px solid #ffffff;"></div>`,
+        iconSize: [14, 14],
+        iconAnchor: [7, 7]
+      })
+    }).addTo(map).bindPopup(
+      `<div class="popup-content"><div class="popup-name">🚇 ${stop.name}</div><div class="popup-info">重点地铁站<br>${lineName}<br>已加入重点通勤观察。</div></div>`
+    );
+
+    L.marker([lat + 0.00035, lng], {
+      icon: L.divIcon({
+        className: "metro-station-focus-label",
+        html: `${lineName} · ${stop.name}`,
+        iconAnchor: [38, 10]
+      }),
+      interactive: false
+    }).addTo(map);
+  });
+}
+
+function highlightMetroLinesFromAmap() {
+  if (!window.AMap || !AMap.LineSearch) return;
+  const lineSearch = new AMap.LineSearch({
+    city: "深圳",
+    extensions: "all",
+    pageIndex: 1,
+    pageSize: 5
+  });
+
+  lineSearch.search("深圳地铁2号线", (status2, result2) => {
+    if (status2 === "complete" && result2) {
+      const path = extractPolylinePath(result2, "侨城北");
+      addMetroPath(path, "#22c55e", "#86efac");
+      const line = (result2?.lineInfo || []).find((item) =>
+        (item?.via_stops || []).some((s) => s.name === "侨城北")
+      );
+      renderFocusedMetroStations(line?.via_stops || [], "2号线", "#22c55e");
+    }
+  });
+
+  lineSearch.search("深圳地铁1号线", (status1, result1) => {
+    if (status1 === "complete" && result1) {
+      const path = extractPolylinePath(result1, "侨城东");
+      addMetroPath(path, "#ef4444", "#fca5a5");
+      const line = (result1?.lineInfo || []).find((item) =>
+        (item?.via_stops || []).some((s) => s.name === "侨城东")
+      );
+      renderFocusedMetroStations(line?.via_stops || [], "1号线", "#ef4444");
+    }
+  });
+
+  lineSearch.search("深圳地铁7号线", (status7, result7) => {
+    if (status7 === "complete" && result7) {
+      const path = extractPolylinePath(result7, "西丽");
+      addMetroPath(path, "#8b5cf6", "#c4b5fd");
+      const line = (result7?.lineInfo || []).find((item) =>
+        (item?.via_stops || []).some((s) => s.name === "西丽" || s.name === "西丽湖")
+      );
+      renderFocusedMetroStations(line?.via_stops || [], "7号线", "#8b5cf6");
+    }
+  });
+
+  lineSearch.search("深圳地铁5号线", (status5, result5) => {
+    if (status5 === "complete" && result5) {
+      const path = extractPolylinePath(result5, "兴东");
+      addMetroPath(path, "#14b8a6", "#5eead4");
+      const line = (result5?.lineInfo || []).find((item) =>
+        (item?.via_stops || []).some((s) => s.name === "兴东")
+      );
+      renderFocusedMetroStations(line?.via_stops || [], "5号线", "#14b8a6");
+    }
+  });
+}
+
+highlightMetroLinesFromAmap();
+
+L.marker([22.546, 113.981], {
+  icon: L.divIcon({
+    className: "metro-line-label",
+    html: "2号线 · 侨城北重点通勤线",
+    iconAnchor: [55, 10]
+  }),
+  interactive: false
+}).addTo(map);
+L.marker([22.542, 113.989], {
+  icon: L.divIcon({
+    className: "metro-line-label",
+    html: "1号线 · 侨城东重点通勤线",
+    iconAnchor: [55, 10]
+  }),
+  interactive: false
+}).addTo(map);
+L.marker([22.5685, 113.957], {
+  icon: L.divIcon({
+    className: "metro-line-label",
+    html: "7号线 · 西丽/西丽湖重点通勤线",
+    iconAnchor: [66, 10]
+  }),
+  interactive: false
+}).addTo(map);
+L.marker([22.576, 113.919], {
+  icon: L.divIcon({
+    className: "metro-line-label",
+    html: "5号线 · 兴东重点通勤线",
+    iconAnchor: [58, 10]
+  }),
+  interactive: false
+}).addTo(map);
+
+const focusBrew = COMPANY_CENTER;
+function addCompanyMarker(name, point, address = "") {
+  const marker = L.marker([point.lat, point.lng], {
+    icon: L.divIcon({
+      className: "",
+      html: '<div class="focus-landmark-dot"></div>',
+      iconSize: [16, 16],
+      iconAnchor: [8, 8]
+    })
+  }).addTo(map);
+
+  const labelMarker = L.marker([point.lat + 0.00045, point.lng], {
+    icon: L.divIcon({
+      className: "focus-landmark-label",
+      html: `🏢 ${name}（重点）`,
+      iconAnchor: [72, 10]
+    }),
+    interactive: false
+  }).addTo(map);
+
+  marker.bindPopup(
+    `<div class="popup-content"><div class="popup-name">🏢 ${name}</div><div class="popup-info">重点地标标记<br>${address ? `地址：${address}<br>` : ""}可作为看房通勤与生活圈参考点。</div></div>`
+  );
+
+  companyMarkers.set(name, { marker, labelMarker, point, address });
+  return marker;
+}
+
+function removeCompanyMarker(name) {
+  const target = companyMarkers.get(name);
+  if (!target) return false;
+  map.removeLayer(target.marker);
+  map.removeLayer(target.labelMarker);
+  companyMarkers.delete(name);
+  return true;
+}
+
+async function loadCompanyMarkersFromServer() {
+  const response = await fetch("/api/company/locations");
+  const rows = await response.json();
+  if (!response.ok) throw new Error(rows.error || "读取公司位置失败");
+
+  // 清空已有公司标记
+  Array.from(companyMarkers.keys()).forEach((name) => removeCompanyMarker(name));
+
+  if (!rows.length) {
+    addCompanyMarker("现象创新(深圳)科技有限公司", { lat: focusBrew[0], lng: focusBrew[1] });
+    return;
+  }
+
+  for (const row of rows) {
+    const point = await geocodeWithAmap(`深圳${row.address}`);
+    if (!point) continue;
+    addCompanyMarker(row.name, point, row.address);
+  }
+}
+
+loadCompanyMarkersFromServer().catch(() => {
+  addCompanyMarker("现象创新(深圳)科技有限公司", { lat: focusBrew[0], lng: focusBrew[1] });
+});
+
+L.marker(XIXIANG_REF, {
+  icon: L.divIcon({
+    className: "metro-line-label",
+    html: "西乡（最大圈边界参考）",
+    iconAnchor: [52, 10]
+  }),
+  interactive: false
+}).addTo(map);
+function getLayoutPrice(zone, layoutType) {
+  const price = zone.layoutPrices?.[layoutType] || zone.layoutPrices?.["两室一厅一卫"];
+  const median = Math.round((price.min + price.max) / 2 / 50) * 50;
+  return { ...price, median };
+}
+
+function decorateZonesByPrice(layoutType) {
+  const calculated = priceZones.map((zone) => {
+    const twoRoom = getLayoutPrice(zone, layoutType);
+    return { ...zone, twoRoom };
+  });
+
+  const sorted = [...calculated].sort((a, b) => b.twoRoom.median - a.twoRoom.median);
+  const size = Math.ceil(sorted.length / 4);
+  sorted.forEach((zone, index) => {
+    const tierIndex = Math.min(3, Math.floor(index / size));
+    const palette = colorTiers[tierIndex];
+    zone.palette = palette;
+  });
+
+  const byName = new Map(sorted.map((zone) => [zone.name, zone]));
+  return calculated.map((zone) => byName.get(zone.name));
+}
+
+function renderPriceZones(layoutType) {
+  if (!ENABLE_STATIC_PRICE_ZONES) {
+    clearPriceZones();
+    return;
+  }
+  while (zoneLayers.length) {
+    const layer = zoneLayers.pop();
+    map.removeLayer(layer);
+  }
+
+  const zones = decorateZonesByPrice(layoutType);
+  zones.forEach((d) => {
+    const circle = L.circle([d.lat, d.lng], {
+      radius: d.radius,
+      color: d.palette.color,
+      weight: 2,
+      dashArray: "6,4",
+      fillColor: d.palette.fillColor,
+      fillOpacity: 0.4
+    }).addTo(map);
+    zoneLayers.push(circle);
+
+    const marker = L.marker([d.lat, d.lng], {
+      icon: L.divIcon({
+        className: "",
+        html: `<div class="custom-marker ${d.palette.marker}">${d.twoRoom.median}</div>`,
+        iconSize: [38, 38],
+        iconAnchor: [19, 38]
+      })
+    }).addTo(map);
+    const refsHtml = (d.refs || [])
+      .map((ref) => `<a href="${ref.url}" target="_blank" rel="noopener noreferrer">${ref.name}</a>`)
+      .join(" / ");
+    marker.bindPopup(
+      `<div class="popup-content"><div class="popup-name">${d.name}</div><div class="popup-price">¥${d.twoRoom.min}-${d.twoRoom.max}<span>/月</span></div><div class="popup-info">🏠 ${layoutType}（中位 ¥${d.twoRoom.median}）<br>📏 距离 ${d.distance}km<br>🚇 ${d.metro}</div><div class="popup-source">📌 ${d.source}</div><div class="popup-source">🔗 参考链接：${refsHtml}</div></div>`
+    );
+    zoneLayers.push(marker);
+  });
+}
+
+function clearAiZones() {
+  while (aiZoneLayers.length) {
+    const layer = aiZoneLayers.pop();
+    map.removeLayer(layer);
+  }
+}
+
+function resolveCandidateAnchorFallback(item) {
+  const text = [item.district, item.bizcircle, item.metroStation, item.address, item.title]
+    .filter(Boolean)
+    .join(" ");
+  const lowered = text.toLowerCase();
+
+  const metroExact = locations.metro.find((m) => lowered.includes(m.name.toLowerCase()));
+  if (metroExact) return { lat: metroExact.lat, lng: metroExact.lng };
+
+  const zoneExact = priceZones.find((z) => lowered.includes(z.name.toLowerCase()));
+  if (zoneExact) return { lat: zoneExact.lat, lng: zoneExact.lng };
+
+  if (text.includes("白石洲")) return { lat: 22.533, lng: 113.968 };
+  if (text.includes("西丽")) return { lat: 22.568, lng: 113.955 };
+  if (text.includes("桃源村")) return { lat: 22.555, lng: 113.962 };
+  if (text.includes("塘朗")) return { lat: 22.585, lng: 113.975 };
+  if (text.includes("侨城") || text.includes("华侨城")) return { lat: 22.538, lng: 113.986 };
+  if (text.includes("翻身") || text.includes("宝安")) return { lat: 22.56, lng: 113.885 };
+
+  return null;
+}
+
+function buildGeocodeQuery(item) {
+  const parts = [item?.city || "深圳", item?.district, item?.bizcircle, item?.community, item?.address]
+    .filter(Boolean)
+    .map((s) => String(s).trim())
+    .filter(Boolean);
+  return parts.join("");
+}
+
+function geocodeWithAmap(query) {
+  return new Promise((resolve) => {
+    if (!query || !window.AMap || !AMap.Geocoder) {
+      resolve(null);
+      return;
+    }
+    const cached = geocodeCache.get(query);
+    if (cached) {
+      resolve(cached);
+      return;
+    }
+
+    const geocoder = new AMap.Geocoder({ city: "深圳" });
+    geocoder.getLocation(query, (status, result) => {
+      if (status === "complete" && result?.geocodes?.length) {
+        const loc = result.geocodes[0].location;
+        const point = { lat: loc.lat, lng: loc.lng };
+        geocodeCache.set(query, point);
+        resolve(point);
+        return;
+      }
+      geocodeCache.set(query, null);
+      resolve(null);
+    });
+  });
+}
+
+function getAiPalette(item) {
+  const decision = item.decision || "";
+  if (decision === "值得看") return { color: "#22c55e", fill: "rgba(34,197,94,0.22)", label: "值得看" };
+  if (decision === "备选") return { color: "#3b82f6", fill: "rgba(59,130,246,0.22)", label: "备选" };
+  if (decision === "谨慎") return { color: "#f59e0b", fill: "rgba(245,158,11,0.22)", label: "谨慎" };
+  return { color: "#ef4444", fill: "rgba(239,68,68,0.22)", label: decision || "排除" };
+}
+
+function inferAiLayout(item) {
+  const text = [item?.layout, item?.title, item?.analysis, item?.rawText]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, "");
+  if (!text) return null;
+  if (/两室一厅一卫|2室1厅1卫|二室一厅一卫/.test(text)) return "两室一厅一卫";
+  if (/两室一卫|2室1卫|二室一卫|两室|2室|二室/.test(text)) return "两室一卫";
+  if (/单房|单间|开间|一室|1室|studio/.test(text)) return "单房";
+  return null;
+}
+
+async function renderAiZones(rows) {
+  latestAiRows = rows || [];
+  clearAiZones();
+  if (!isAiOverlayVisible) return;
+  const candidates = (rows || [])
+    .filter((item) => Number.isFinite(item?.rentMonthly))
+    .filter((item) => {
+      const layoutType = inferAiLayout(item);
+      // 房型可识别时，严格按当前选中房型显示；识别不到时保留显示
+      return !layoutType || layoutType === currentLayout;
+    })
+    .slice(0, 30);
+
+  for (const item of candidates) {
+    const geocodeQuery = buildGeocodeQuery(item);
+    const geocoded = await geocodeWithAmap(geocodeQuery);
+    const anchor = geocoded || resolveCandidateAnchorFallback(item);
+    if (!anchor) continue;
+    const palette = getAiPalette(item);
+    const radius = 320 + Math.min(500, Math.max(0, (item.score || 0) * 4));
+
+    const circle = L.circle([anchor.lat, anchor.lng], {
+      radius,
+      color: palette.color,
+      weight: 2,
+      dashArray: "3,6",
+      fillColor: palette.fill,
+      fillOpacity: 0.5
+    }).addTo(map);
+    aiZoneLayers.push(circle);
+
+    const marker = L.marker([anchor.lat, anchor.lng], {
+      icon: L.divIcon({
+        className: "",
+        html: `<div class="custom-marker" style="background:${palette.color};">AI</div>`,
+        iconSize: [38, 38],
+        iconAnchor: [19, 38]
+      })
+    }).addTo(map);
+
+    marker.bindPopup(
+      `<div class="popup-content"><div class="popup-name">${item.title || "AI房源"}</div><div class="popup-price">¥${item.rentMonthly}<span>/月</span></div><div class="popup-info">🤖 AI筛选：${palette.label} · ${item.score ?? 0}分<br>📍 ${[item.address, item.district, item.bizcircle, item.metroStation].filter(Boolean).join(" / ") || "区域待补充"}<br>📌 定位方式：${geocoded ? "真实地址地理编码" : "片区近似定位"}<br>🧾 状态：${item.status || "待筛选"}</div><div class="popup-source">📝 ${item.analysis || "暂无分析说明"}</div></div>`
+    );
+    aiZoneLayers.push(marker);
+  }
+}
+
+function clearPriceZones() {
+  while (zoneLayers.length) {
+    const layer = zoneLayers.pop();
+    map.removeLayer(layer);
+  }
+}
+
+function applyPriceMaskVisibility() {
+  if (ENABLE_STATIC_PRICE_ZONES) {
+    renderPriceZones(currentLayout);
+  } else {
+    clearPriceZones();
+  }
+}
+
+applyPriceMaskVisibility();
+document.querySelectorAll(".layout-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    currentLayout = btn.dataset.layout;
+    document.querySelectorAll(".layout-btn").forEach((item) => item.classList.remove("active"));
+    btn.classList.add("active");
+    renderPriceZones(currentLayout);
+    renderAiZones(latestAiRows);
+  });
+});
+
+const aiOverlayToggleBtn = document.getElementById("aiOverlayToggleBtn");
+function updateAiOverlayToggleBtnText() {
+  aiOverlayToggleBtn.textContent = isAiOverlayVisible ? "隐藏房源标记" : "显示房源标记";
+}
+aiOverlayToggleBtn.addEventListener("click", async () => {
+  isAiOverlayVisible = !isAiOverlayVisible;
+  updateAiOverlayToggleBtnText();
+  if (!isAiOverlayVisible) {
+    clearAiZones();
+    return;
+  }
+  await renderAiZones(latestAiRows);
+});
+updateAiOverlayToggleBtnText();
+const allPoints=priceZones.map(d=>[d.lat,d.lng]);allPoints.push(CENTER);map.fitBounds(L.latLngBounds(allPoints).pad(.12));
+
+async function loadRadarSources() {
+  const metaEl = document.getElementById("radarMeta");
+  const listEl = document.getElementById("radarList");
+
+  try {
+    const response = await fetch("/api/rental/candidates");
+    const rows = await response.json();
+    if (!response.ok) throw new Error("读取雷达数据失败");
+
+    const total = Array.isArray(rows) ? rows.length : 0;
+    const latest = (rows || []).slice(0, 5);
+    const worthCount = (rows || []).filter((item) => item.decision === "值得看").length;
+    await renderAiZones(rows || []);
+
+    metaEl.textContent = `总样本 ${total} 条 · 值得看 ${worthCount} 条 · 展示最新 ${latest.length} 条`;
+
+    if (!latest.length) {
+      listEl.innerHTML = '<div class="radar-empty">还没有雷达数据，先在主页面右侧“租房雷达”录入房源。</div>';
+      return;
+    }
+
+    listEl.innerHTML = latest
+      .map((item) => {
+        const title = item.title || "未命名房源";
+        const rent = item.rentMonthly ? `¥${item.rentMonthly}/月` : "租金未知";
+        const district = [item.district, item.bizcircle].filter(Boolean).join(" ");
+        const decision = item.decision || "谨慎";
+        const score = item.score ?? 0;
+        const status = item.status || "待筛选";
+        return `
+          <article class="radar-item">
+            <div class="radar-item-top">
+              <div class="radar-item-title">${title}</div>
+              <div class="radar-item-score">${decision} · ${score}分</div>
+            </div>
+            <div class="radar-item-desc">
+              ${rent} ｜ ${district || "区域未知"} ｜ 状态:${status}
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  } catch (error) {
+    clearAiZones();
+    metaEl.textContent = "雷达数据加载失败";
+    listEl.innerHTML = `<div class="radar-empty">${String(error.message || error)}</div>`;
+  }
+}
+
+loadRadarSources();
+setInterval(loadRadarSources, 30000);
+window.addEventListener("message", (event) => {
+  if (event?.data?.type === "RADAR_DATA_UPDATED") {
+    loadRadarSources();
+    return;
+  }
+
+  if (event?.data?.type === "COMPANY_LOCATIONS_UPDATED") {
+    loadCompanyMarkersFromServer();
+  }
+});
+
+const radarSourceEl = document.getElementById("radarSource");
+const radarToggleDotEl = document.getElementById("radarToggleDot");
+
+function updateRadarToggleState() {
+  const isOpen = !radarSourceEl.classList.contains("closed");
+  radarToggleDotEl.classList.toggle("open", isOpen);
+  radarToggleDotEl.textContent = isOpen ? "收起房源信息" : "";
+  radarToggleDotEl.title = isOpen ? "收起房源信息" : "打开房源信息";
+}
+
+radarToggleDotEl.addEventListener("click", () => {
+  radarSourceEl.classList.toggle("closed");
+  updateRadarToggleState();
+  if (!radarSourceEl.classList.contains("closed")) {
+    loadRadarSources();
+  }
+});
+
+updateRadarToggleState();
+</script>
+</body>
+</html>

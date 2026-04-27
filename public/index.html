@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>地图优先 · 租房雷达辅助</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="layout">
+      <section class="map-stage">
+        <iframe title="租房地图主体" src="/map-main.html"></iframe>
+      </section>
+
+      <aside id="managePanel" class="radar-panel">
+        <header class="radar-header">
+          <h1 id="manageTitle">房源管理</h1>
+          <p>在主页面右侧展开管理</p>
+        </header>
+        <div class="manage-panel-tabs">
+          <button id="showRentalBtn" class="ghost" type="button">房源管理</button>
+          <button id="showLocationBtn" class="ghost" type="button">位置管理</button>
+          <button id="showSettingsBtn" class="ghost" type="button">设置</button>
+        </div>
+        <section id="rentalSection" class="embedded-section">
+          <section class="card">
+            <h2>添加房源</h2>
+            <div class="form-grid">
+              <label>
+                房源链接
+                <input id="manualUrl" type="url" placeholder="https://..." />
+              </label>
+              <label class="full">
+                房源描述（选填）
+                <textarea
+                  id="manualText"
+                  rows="4"
+                  placeholder="可选：粘贴房源文案、聊天记录、房东描述等"
+                ></textarea>
+              </label>
+            </div>
+            <div class="actions">
+              <button id="analyzeBtn">AI分析</button>
+              <button id="saveBtn" class="ghost" disabled>确认保存</button>
+              <button id="refreshBtn" class="ghost">刷新列表</button>
+            </div>
+            <p id="notice" class="notice"></p>
+            <div id="analyzePreview" class="meta" style="display:none;"></div>
+          </section>
+
+          <section class="card">
+            <h2>房源列表</h2>
+            <div class="table-filters">
+              <input id="filterKeyword" type="text" placeholder="关键词：标题/区域/地铁" />
+              <select id="filterStatus">
+                <option value="">全部状态</option>
+                <option value="待筛选">待筛选</option>
+                <option value="已联系">已联系</option>
+                <option value="已看房">已看房</option>
+                <option value="备选">备选</option>
+                <option value="已排除">已排除</option>
+              </select>
+              <select id="filterDecision">
+                <option value="">全部决策</option>
+                <option value="值得看">值得看</option>
+                <option value="备选">备选</option>
+                <option value="谨慎">谨慎</option>
+                <option value="排除">排除</option>
+              </select>
+              <select id="filterLayout">
+                <option value="">全部户型</option>
+                <option value="单房">单房</option>
+                <option value="两室一卫">两室一卫</option>
+                <option value="两室一厅一卫">两室一厅一卫</option>
+              </select>
+              <select id="filterPriceRange">
+                <option value="">全部价格</option>
+                <option value="0-2000">0-2000</option>
+                <option value="2000-4000">2000-4000</option>
+                <option value="4000-6000">4000-6000</option>
+                <option value="6000-999999">6000+</option>
+              </select>
+              <select id="sortBy">
+                <option value="createdAt_desc">按添加时间(新→旧)</option>
+                <option value="createdAt_asc">按添加时间(旧→新)</option>
+                <option value="updatedAt_desc">按更新时间(新→旧)</option>
+                <option value="updatedAt_asc">按更新时间(旧→新)</option>
+                <option value="rentMonthly_asc">按租金(低→高)</option>
+                <option value="rentMonthly_desc">按租金(高→低)</option>
+                <option value="score_desc">按评分(高→低)</option>
+                <option value="score_asc">按评分(低→高)</option>
+              </select>
+            </div>
+            <div class="table-wrapper">
+              <table class="manage-table">
+                <thead>
+                  <tr>
+                    <th>标题</th>
+                    <th>租金</th>
+                    <th>户型</th>
+                    <th>区域</th>
+                    <th>添加时间</th>
+                    <th>决策/评分</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="listings"></tbody>
+              </table>
+            </div>
+            <div class="table-pagination">
+              <button id="prevPageBtn" class="ghost">上一页</button>
+              <span id="pageInfo">第 1 / 1 页</span>
+              <button id="nextPageBtn" class="ghost">下一页</button>
+            </div>
+          </section>
+        </section>
+
+        <section id="locationSection" class="embedded-section hidden">
+          <section class="card">
+            <h2>添加位置</h2>
+            <div class="form-grid">
+              <label class="full">
+                公司信息（AI解析）
+                <textarea
+                  id="companyRawInput"
+                  rows="3"
+                  placeholder="例如：现象创新(深圳)科技有限公司，南山区华侨城创意园附近"
+                ></textarea>
+              </label>
+            </div>
+            <div class="actions">
+              <button id="addCompanyBtn">AI解析并添加</button>
+              <button id="refreshCompanyBtn" class="ghost">刷新位置列表</button>
+            </div>
+            <p id="locationNotice" class="notice"></p>
+          </section>
+          <section class="card">
+            <h2>位置列表</h2>
+            <div id="companyList" class="listings"></div>
+          </section>
+        </section>
+
+        <section id="settingsSection" class="embedded-section hidden">
+          <section class="card">
+            <h2>AI 设置</h2>
+            <div class="form-grid">
+              <label class="full">
+                API Base URL
+                <input id="aiBaseUrl" type="url" placeholder="https://api.minimaxi.com/v1" />
+              </label>
+              <label class="full">
+                API Key
+                <input id="aiApiKey" type="password" autocomplete="new-password" placeholder="sk-..." />
+              </label>
+              <label class="full">
+                模型名称
+                <input id="aiModel" type="text" placeholder="MiniMax-M2.7-highspeed" />
+              </label>
+            </div>
+            <div class="actions">
+              <button id="saveSettingsBtn" type="button">保存设置</button>
+              <button id="reloadSettingsBtn" class="ghost" type="button">重新读取</button>
+            </div>
+            <p id="settingsNotice" class="notice"></p>
+          </section>
+        </section>
+      </aside>
+
+      <div class="floating-actions">
+        <button id="openRentalBtn" class="radar-toggle" type="button">房源管理</button>
+        <button id="openLocationBtn" class="radar-toggle ghost-action" type="button">位置管理</button>
+        <button id="openSettingsBtn" class="radar-toggle ghost-action" type="button">设置</button>
+      </div>
+    </main>
+
+    <script>
+      const managePanel = document.getElementById("managePanel");
+      const manageTitle = document.getElementById("manageTitle");
+      const openRentalBtn = document.getElementById("openRentalBtn");
+      const openLocationBtn = document.getElementById("openLocationBtn");
+      const openSettingsBtn = document.getElementById("openSettingsBtn");
+      const showRentalBtn = document.getElementById("showRentalBtn");
+      const showLocationBtn = document.getElementById("showLocationBtn");
+      const showSettingsBtn = document.getElementById("showSettingsBtn");
+      const rentalSection = document.getElementById("rentalSection");
+      const locationSection = document.getElementById("locationSection");
+      const settingsSection = document.getElementById("settingsSection");
+
+      function isOpenAndType(type) {
+        const isOpen = managePanel.classList.contains("open");
+        const rentalVisible = !rentalSection.classList.contains("hidden");
+        const locationVisible = !locationSection.classList.contains("hidden");
+        const settingsVisible = !settingsSection.classList.contains("hidden");
+        if (type === "rental") return isOpen && rentalVisible;
+        if (type === "location") return isOpen && locationVisible;
+        return isOpen && settingsVisible;
+      }
+
+      function openManage(type) {
+        if (isOpenAndType(type)) {
+          managePanel.classList.remove("open");
+          return;
+        }
+        if (type === "rental") {
+          manageTitle.textContent = "房源管理";
+          rentalSection.classList.remove("hidden");
+          locationSection.classList.add("hidden");
+          settingsSection.classList.add("hidden");
+        } else if (type === "location") {
+          manageTitle.textContent = "位置管理";
+          rentalSection.classList.add("hidden");
+          locationSection.classList.remove("hidden");
+          settingsSection.classList.add("hidden");
+        } else {
+          manageTitle.textContent = "设置";
+          rentalSection.classList.add("hidden");
+          locationSection.classList.add("hidden");
+          settingsSection.classList.remove("hidden");
+        }
+        managePanel.classList.add("open");
+      }
+
+      openRentalBtn.addEventListener("click", () => openManage("rental"));
+      openLocationBtn.addEventListener("click", () => openManage("location"));
+      openSettingsBtn.addEventListener("click", () => openManage("settings"));
+      showRentalBtn.addEventListener("click", () => openManage("rental"));
+      showLocationBtn.addEventListener("click", () => openManage("location"));
+      showSettingsBtn.addEventListener("click", () => openManage("settings"));
+    </script>
+    <script src="/embedded-manage.js" type="module"></script>
+  </body>
+</html>
