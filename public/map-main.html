@@ -704,12 +704,30 @@ function geocodeWithAmap(query) {
   });
 }
 
-function getAiPalette(item) {
+function getAiPaletteByDecision(item) {
   const decision = item.decision || "";
   if (decision === "值得看") return { color: "#22c55e", fill: "rgba(34,197,94,0.22)", label: "值得看" };
   if (decision === "备选") return { color: "#3b82f6", fill: "rgba(59,130,246,0.22)", label: "备选" };
   if (decision === "谨慎") return { color: "#f59e0b", fill: "rgba(245,158,11,0.22)", label: "谨慎" };
   return { color: "#ef4444", fill: "rgba(239,68,68,0.22)", label: decision || "排除" };
+}
+
+function getAiPaletteByRing(anchor) {
+  const distance = haversineMeters(COMPANY_CENTER, [anchor.lat, anchor.lng]);
+  let ringIndex = ringRadii.findIndex((radius) => distance <= radius);
+  if (ringIndex < 0) ringIndex = ringRadii.length - 1;
+  const ringColor = ringColors[ringIndex] || ringColors[ringColors.length - 1];
+  const ringFill = [
+    "rgba(239,68,68,0.26)",
+    "rgba(249,115,22,0.24)",
+    "rgba(250,204,21,0.24)",
+    "rgba(34,197,94,0.24)"
+  ][ringIndex] || "rgba(34,197,94,0.24)";
+  return {
+    color: ringColor,
+    fill: ringFill,
+    ringLabel: `${ringIndex + 1}圈`
+  };
 }
 
 function inferAiLayout(item) {
@@ -742,15 +760,16 @@ async function renderAiZones(rows) {
     const geocoded = await geocodeWithAmap(geocodeQuery);
     const anchor = geocoded || resolveCandidateAnchorFallback(item);
     if (!anchor) continue;
-    const palette = getAiPalette(item);
+    const decisionPalette = getAiPaletteByDecision(item);
+    const ringPalette = getAiPaletteByRing(anchor);
     const radius = 320 + Math.min(500, Math.max(0, (item.score || 0) * 4));
 
     const circle = L.circle([anchor.lat, anchor.lng], {
       radius,
-      color: palette.color,
+      color: ringPalette.color,
       weight: 2,
       dashArray: "3,6",
-      fillColor: palette.fill,
+      fillColor: ringPalette.fill,
       fillOpacity: 0.5
     }).addTo(map);
     aiZoneLayers.push(circle);
@@ -758,14 +777,14 @@ async function renderAiZones(rows) {
     const marker = L.marker([anchor.lat, anchor.lng], {
       icon: L.divIcon({
         className: "",
-        html: `<div class="custom-marker" style="background:${palette.color};">AI</div>`,
+        html: `<div class="custom-marker" style="background:${ringPalette.color};">AI</div>`,
         iconSize: [38, 38],
         iconAnchor: [19, 38]
       })
     }).addTo(map);
 
     marker.bindPopup(
-      `<div class="popup-content"><div class="popup-name">${item.title || "AI房源"}</div><div class="popup-price">¥${item.rentMonthly}<span>/月</span></div><div class="popup-info">🤖 AI筛选：${palette.label} · ${item.score ?? 0}分<br>📍 ${[item.address, item.district, item.bizcircle, item.metroStation].filter(Boolean).join(" / ") || "区域待补充"}<br>📌 定位方式：${geocoded ? "真实地址地理编码" : "片区近似定位"}<br>🧾 状态：${item.status || "待筛选"}</div><div class="popup-source">📝 ${item.analysis || "暂无分析说明"}</div></div>`
+      `<div class="popup-content"><div class="popup-name">${item.title || "AI房源"}</div><div class="popup-price">¥${item.rentMonthly}<span>/月</span></div><div class="popup-info">🤖 AI筛选：${decisionPalette.label} · ${item.score ?? 0}分<br>🟠 通勤圈层：${ringPalette.ringLabel}<br>📍 ${[item.address, item.district, item.bizcircle, item.metroStation].filter(Boolean).join(" / ") || "区域待补充"}<br>📌 定位方式：${geocoded ? "真实地址地理编码" : "片区近似定位"}<br>🧾 状态：${item.status || "待筛选"}</div><div class="popup-source">📝 ${item.analysis || "暂无分析说明"}</div></div>`
     );
     aiZoneLayers.push(marker);
   }

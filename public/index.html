@@ -17,11 +17,6 @@
           <h1 id="manageTitle">房源管理</h1>
           <p>在主页面右侧展开管理</p>
         </header>
-        <div class="manage-panel-tabs">
-          <button id="showRentalBtn" class="ghost" type="button">房源管理</button>
-          <button id="showLocationBtn" class="ghost" type="button">位置管理</button>
-          <button id="showSettingsBtn" class="ghost" type="button">设置</button>
-        </div>
         <section id="rentalSection" class="embedded-section">
           <section class="card">
             <h2>添加房源</h2>
@@ -180,9 +175,6 @@
       const openRentalBtn = document.getElementById("openRentalBtn");
       const openLocationBtn = document.getElementById("openLocationBtn");
       const openSettingsBtn = document.getElementById("openSettingsBtn");
-      const showRentalBtn = document.getElementById("showRentalBtn");
-      const showLocationBtn = document.getElementById("showLocationBtn");
-      const showSettingsBtn = document.getElementById("showSettingsBtn");
       const rentalSection = document.getElementById("rentalSection");
       const locationSection = document.getElementById("locationSection");
       const settingsSection = document.getElementById("settingsSection");
@@ -224,9 +216,6 @@
       openRentalBtn.addEventListener("click", () => openManage("rental"));
       openLocationBtn.addEventListener("click", () => openManage("location"));
       openSettingsBtn.addEventListener("click", () => openManage("settings"));
-      showRentalBtn.addEventListener("click", () => openManage("rental"));
-      showLocationBtn.addEventListener("click", () => openManage("location"));
-      showSettingsBtn.addEventListener("click", () => openManage("settings"));
     </script>
     <script src="/embedded-manage.js" type="module"></script>
   </body>
