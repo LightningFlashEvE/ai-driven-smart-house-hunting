@@ -116,7 +116,7 @@
             <h2>添加位置</h2>
             <div class="form-grid">
               <label class="full">
-                公司信息（AI解析）
+                公司信息（高德优先，失败回退AI）
                 <textarea
                   id="companyRawInput"
                   rows="3"
@@ -125,10 +125,11 @@
               </label>
             </div>
             <div class="actions">
-              <button id="addCompanyBtn">AI解析并添加</button>
+              <button id="addCompanyBtn">智能解析并添加</button>
               <button id="refreshCompanyBtn" class="ghost">刷新位置列表</button>
             </div>
             <p id="locationNotice" class="notice"></p>
+            <div id="companyCandidatePanel" class="meta" style="display:none;"></div>
           </section>
           <section class="card">
             <h2>位置列表</h2>
@@ -158,6 +159,31 @@
               <button id="reloadSettingsBtn" class="ghost" type="button">重新读取</button>
             </div>
             <p id="settingsNotice" class="notice"></p>
+          </section>
+          <section class="card">
+            <h2>地铁突出显示</h2>
+            <div class="form-grid">
+              <label><input type="checkbox" class="metro-line-checkbox" value="line1" /> 1号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line2" /> 2号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line3" /> 3号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line4" /> 4号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line5" /> 5号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line6" /> 6号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line7" /> 7号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line8" /> 8号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line9" /> 9号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line10" /> 10号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line11" /> 11号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line12" /> 12号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line13" /> 13号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line14" /> 14号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line16" /> 16号线</label>
+              <label><input type="checkbox" class="metro-line-checkbox" value="line20" /> 20号线</label>
+            </div>
+            <div class="actions">
+              <button id="aiRecommendMetroBtn" class="ghost" type="button">AI推荐勾选</button>
+            </div>
+            <p id="metroSettingsNotice" class="notice"></p>
           </section>
         </section>
       </aside>

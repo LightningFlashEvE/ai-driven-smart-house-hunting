@@ -14,7 +14,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+const AMAP_WEB_KEY = process.env.AMAP_WEB_KEY || "cb886bebf84deb99c0feb9076b252398";
 const AI_SETTINGS_PATH = path.join(__dirname, "data", "ai-settings.json");
+const RESOLVE_LOG_PATH = path.join(__dirname, "data", "resolve-company.log");
 const DEFAULT_AI_CONFIG = {
   apiKey: process.env.MINIMAX_API_KEY || "",
   model: process.env.MINIMAX_MODEL || "abab6.5s-chat",
@@ -53,6 +55,47 @@ function getAiConfig() {
   };
 }
 
+function appendResolveLog(traceId, stage, payload = {}) {
+  const line = JSON.stringify({
+    time: new Date().toISOString(),
+    traceId,
+    stage,
+    payload
+  });
+  try {
+    fs.appendFileSync(RESOLVE_LOG_PATH, `${line}\n`, "utf-8");
+  } catch {
+    // ignore logging failure
+  }
+  console.log(`[resolve-company][${traceId}] ${stage}`, payload);
+}
+
+function getResolveCache(key) {
+  const item = companyResolveCache.get(key);
+  if (!item) return null;
+  if (Date.now() - item.ts > RESOLVE_CACHE_TTL_MS) {
+    companyResolveCache.delete(key);
+    return null;
+  }
+  return item.value;
+}
+
+function setResolveCache(key, value) {
+  companyResolveCache.set(key, { ts: Date.now(), value });
+}
+
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = RESOLVE_HTTP_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    const data = await response.json();
+    return { response, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 loadAiConfig();
 
 app.use(cors());
@@ -62,6 +105,9 @@ app.use(express.static(path.join(__dirname, "public")));
 const db = new Database(path.join(__dirname, "data", "rental.sqlite"));
 const FETCH_TIMEOUT_MS = 5000;
 const PLAYWRIGHT_TIMEOUT_MS = 9000;
+const RESOLVE_HTTP_TIMEOUT_MS = 3500;
+const RESOLVE_CACHE_TTL_MS = 5 * 60 * 1000;
+const companyResolveCache = new Map();
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS rental_candidates (
@@ -105,18 +151,7 @@ CREATE TABLE IF NOT EXISTS company_locations (
 );
 `);
 
-const DEFAULT_COMPANY_NAME = "现象创新(深圳)科技有限公司";
-const DEFAULT_COMPANY_ADDRESS = "深圳市南山区华侨城创意园附近";
-
-const defaultCompanyExists = db
-  .prepare("SELECT id FROM company_locations WHERE name = ? LIMIT 1")
-  .get(DEFAULT_COMPANY_NAME);
-if (!defaultCompanyExists) {
-  db.prepare("INSERT INTO company_locations (name, address) VALUES (?, ?)").run(
-    DEFAULT_COMPANY_NAME,
-    DEFAULT_COMPANY_ADDRESS
-  );
-}
+// 不再在启动时自动写入默认公司，避免用户删除后被重复回填。
 
 function safeJsonParse(text) {
   try {
@@ -276,6 +311,432 @@ function normalizeText(text) {
   return String(text || "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function inferCompanyName(input) {
+  const text = normalizeText(input);
+  if (!text) return "未命名公司";
+  const first = text
+    .split(/[，,。；;、\n]/)
+    .map((s) => s.trim())
+    .find(Boolean);
+  return first || text.slice(0, 24);
+}
+
+async function geocodeByAmap(address) {
+  const query = normalizeText(address);
+  if (!query || !AMAP_WEB_KEY) return null;
+  const url = `https://restapi.amap.com/v3/geocode/geo?key=${encodeURIComponent(
+    AMAP_WEB_KEY
+  )}&city=深圳&address=${encodeURIComponent(query)}`;
+  let data;
+  try {
+    ({ data } = await fetchJsonWithTimeout(url, {}, RESOLVE_HTTP_TIMEOUT_MS));
+  } catch {
+    return null;
+  }
+  if (String(data?.status) !== "1" || Number(data?.count || 0) < 1) return null;
+  const geocode = data?.geocodes?.[0];
+  if (!geocode) return null;
+  return {
+    preciseAddress: normalizeText(geocode.formatted_address) || query,
+    district: normalizeText(geocode.district) || null,
+    township: normalizeText(geocode.township) || null,
+    adcode: normalizeText(geocode.adcode) || null,
+    level: normalizeText(geocode.level) || null
+  };
+}
+
+async function searchPoiByAmap(keyword) {
+  const query = normalizeText(keyword);
+  if (!query || !AMAP_WEB_KEY) return null;
+  const url = `https://restapi.amap.com/v3/place/text?key=${encodeURIComponent(
+    AMAP_WEB_KEY
+  )}&city=深圳&citylimit=true&keywords=${encodeURIComponent(query)}&offset=5&page=1&extensions=base`;
+  let data;
+  try {
+    ({ data } = await fetchJsonWithTimeout(url, {}, RESOLVE_HTTP_TIMEOUT_MS));
+  } catch {
+    return null;
+  }
+  if (String(data?.status) !== "1" || Number(data?.count || 0) < 1) return null;
+  const pois = Array.isArray(data?.pois) ? data.pois : [];
+  const poi = pois.find((p) => normalizeText(p?.name).includes(query) || query.includes(normalizeText(p?.name))) || pois[0];
+  if (!poi) return null;
+  const pname = normalizeText(poi.pname); // 省
+  const cityname = normalizeText(poi.cityname); // 市
+  const adname = normalizeText(poi.adname); // 区
+  const road = normalizeText(poi.address); // 路/街道
+  const name = normalizeText(poi.name); // POI 名
+  const preciseAddress = [pname, cityname, adname, road, name].filter(Boolean).join("");
+  return {
+    preciseAddress,
+    district: adname || null,
+    township: road || null,
+    adcode: normalizeText(poi.adcode) || null,
+    level: "poi"
+  };
+}
+
+async function searchPoiCandidatesByAmap(keyword, limit = 5) {
+  const query = normalizeText(keyword);
+  if (!query || !AMAP_WEB_KEY) return [];
+  const url = `https://restapi.amap.com/v3/place/text?key=${encodeURIComponent(
+    AMAP_WEB_KEY
+  )}&city=深圳&citylimit=true&keywords=${encodeURIComponent(query)}&offset=${Math.max(
+    1,
+    Math.min(10, Number(limit) || 5)
+  )}&page=1&extensions=base`;
+  let data;
+  try {
+    ({ data } = await fetchJsonWithTimeout(url, {}, RESOLVE_HTTP_TIMEOUT_MS));
+  } catch {
+    return [];
+  }
+  if (String(data?.status) !== "1" || Number(data?.count || 0) < 1) return [];
+  const pois = Array.isArray(data?.pois) ? data.pois : [];
+  return pois.map((poi) => {
+    const pname = normalizeText(poi.pname);
+    const cityname = normalizeText(poi.cityname);
+    const adname = normalizeText(poi.adname);
+    const road = normalizeText(poi.address);
+    const name = normalizeText(poi.name);
+    const preciseAddress = [pname, cityname, adname, road, name].filter(Boolean).join("");
+    return {
+      preciseAddress,
+      district: adname || null,
+      township: road || null,
+      adcode: normalizeText(poi.adcode) || null,
+      level: "poi"
+    };
+  });
+}
+
+async function resolveByAmapCandidates(candidates = []) {
+  const seen = new Set();
+  for (const raw of candidates) {
+    const query = normalizeText(raw);
+    if (!query || seen.has(query)) continue;
+    seen.add(query);
+    const byGeo = await geocodeByAmap(query);
+    if (byGeo) return { query, result: byGeo, mode: "geocode" };
+    const byPoi = await searchPoiByAmap(query);
+    if (byPoi) return { query, result: byPoi, mode: "poi" };
+  }
+  return null;
+}
+
+async function buildCompanyResolveCandidates(input, traceId = "") {
+  const logStage = (stage, payload = {}) => {
+    if (!traceId) return;
+    appendResolveLog(traceId, stage, payload);
+  };
+  const companyName = inferCompanyName(input);
+  const cacheKey = normalizeText(input).toLowerCase();
+  const cached = getResolveCache(cacheKey);
+  if (cached) {
+    logStage("cache_hit", { cacheKey });
+    return cached;
+  }
+  const list = [];
+  const seen = new Set();
+  const pushCandidate = (raw, source = "amap", confidence = "medium") => {
+    const detailed = buildDetailedAddress([raw?.district, raw?.township, raw?.preciseAddress]) || raw?.preciseAddress;
+    const address = normalizeText(detailed);
+    if (!address || seen.has(address)) return;
+    seen.add(address);
+    list.push({
+      address,
+      district: raw?.district || null,
+      bizcircle: raw?.township || null,
+      source,
+      confidence
+    });
+  };
+
+  logStage("amap_geocode_input_start", { input });
+  const [directGeo, directPois] = await Promise.all([
+    geocodeByAmap(input),
+    searchPoiCandidatesByAmap(input, 5)
+  ]);
+  if (directGeo) pushCandidate(directGeo, "amap_geocode", "high");
+  logStage("amap_geocode_input_done", { hit: Boolean(directGeo) });
+  logStage("amap_poi_input_start", { input });
+  directPois.forEach((poi) => pushCandidate(poi, "amap_poi", "high"));
+  logStage("amap_poi_input_done", { count: directPois.length });
+
+  if (!list.length) {
+    logStage("ai_struct_start", {});
+    let ai = null;
+    try {
+      ai = await resolveCompanyByAi(input, getAiConfig());
+    } catch (error) {
+      logStage("ai_struct_failed", { error: String(error?.message || error) });
+    }
+    if (ai) {
+    logStage("ai_struct_done", {
+      companyName: ai.companyName,
+      addressHint: ai.addressHint,
+      candidateCount: (ai.addressCandidates || []).length
+    });
+    const aiQueries = [ai.addressHint, ...(ai.addressCandidates || []), `${ai.district || ""}${ai.bizcircle || ""}${ai.addressHint}`]
+      .map((s) => normalizeText(s))
+      .filter(Boolean);
+    const aiQueryBatch = aiQueries.slice(0, 4);
+    const aiResults = await Promise.all(
+      aiQueryBatch.map(async (query) => {
+        const [g, pois] = await Promise.all([geocodeByAmap(query), searchPoiCandidatesByAmap(query, 3)]);
+        return { query, g, pois };
+      })
+    );
+    aiResults.forEach(({ query, g, pois }) => {
+      logStage("ai_query_result", { query, geocodeHit: Boolean(g), poiCount: pois.length });
+      if (g) pushCandidate(g, "ai_geocode", "high");
+      pois.forEach((poi) => pushCandidate(poi, "ai_poi", "high"));
+    });
+    }
+
+    if (!list.length) {
+      if (!ai) {
+        logStage("fast_fallback_no_ai", { reason: "ai_failed_or_timeout" });
+        list.push({
+          address: normalizeText(input),
+          district: null,
+          bizcircle: null,
+          source: "raw_fallback",
+          confidence: "low"
+        });
+      }
+    }
+
+    if (!list.length) {
+      logStage("web_fallback_start", {});
+      const webHints = await fetchWebAddressHints(`${(ai?.companyName || companyName)} 深圳 地址`);
+      logStage("web_fallback_hints", { count: webHints.length });
+      let webAi = null;
+      try {
+        webAi = await refineAddressFromWebHints(input, webHints, getAiConfig());
+      } catch (error) {
+        logStage("web_refine_failed", { error: String(error?.message || error) });
+      }
+      const webQueries = [webAi?.addressHint, ...(webAi?.addressCandidates || [])]
+        .map((s) => normalizeText(s))
+        .filter(Boolean);
+      const webQueryBatch = webQueries.slice(0, 3);
+      const webResults = await Promise.all(
+        webQueryBatch.map(async (query) => {
+          const [g, pois] = await Promise.all([geocodeByAmap(query), searchPoiCandidatesByAmap(query, 2)]);
+          return { query, g, pois };
+        })
+      );
+      webResults.forEach(({ query, g, pois }) => {
+        logStage("web_query_result", { query, geocodeHit: Boolean(g), poiCount: pois.length });
+        if (g) pushCandidate(g, "web_geocode", "medium");
+        pois.forEach((poi) => pushCandidate(poi, "web_poi", "medium"));
+      });
+    }
+  }
+
+  if (!list.length) {
+    logStage("raw_fallback", { input });
+    list.push({
+      address: normalizeText(input),
+      district: null,
+      bizcircle: null,
+      source: "raw_fallback",
+      confidence: "low"
+    });
+  }
+
+  const resolved = {
+    companyName,
+    candidates: list.slice(0, 5)
+  };
+  setResolveCache(cacheKey, resolved);
+  return resolved;
+}
+
+async function fetchWebAddressHints(query) {
+  const q = normalizeText(query);
+  if (!q) return [];
+  try {
+    const url = `https://duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    let response;
+    try {
+      response = await fetch(url, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+        },
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    const html = await response.text();
+    const $ = loadHtml(html);
+    const items = [];
+    $(".result").each((_, el) => {
+      if (items.length >= 6) return false;
+      const title = normalizeText($(el).find(".result__a").text());
+      const snippet = normalizeText($(el).find(".result__snippet").text());
+      const href = normalizeText($(el).find(".result__a").attr("href"));
+      if (title || snippet) items.push({ title, snippet, href });
+      return undefined;
+    });
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function buildDetailedAddress(parts = []) {
+  const normalized = parts
+    .map((v) => normalizeText(v))
+    .filter(Boolean)
+    .map((v) => v.replace(/^深圳市?/, ""));
+  if (!normalized.length) return "";
+  return `深圳市${normalized.join("")}`;
+}
+
+function isDetailedAddress(address) {
+  const text = normalizeText(address);
+  if (!text) return false;
+  const hasDistrict = /区/.test(text);
+  const hasRoadLike = /(街道|街|路|巷|号|大道|工业区|园区)/.test(text);
+  return hasDistrict && hasRoadLike;
+}
+
+async function resolveCompanyByAi(input, aiConfig) {
+  const { apiKey, model, baseUrl } = aiConfig;
+  if (!apiKey) {
+    const error = new Error("服务端缺少 MINIMAX_API_KEY，无法执行 AI 解析");
+    error.status = 500;
+    throw error;
+  }
+  const prompt = `
+你是地址结构化助手。请从输入中提取公司名称和可用于地图定位的地址线索。
+
+输入内容：
+${input}
+
+仅返回 JSON：
+{
+  "companyName": string,
+  "addressHint": string,
+  "addressCandidates": string[],
+  "district": string | null,
+  "bizcircle": string | null,
+  "confidence": "high" | "medium" | "low"
+}
+
+规则：
+1) companyName 优先提取公司全称；
+2) addressHint 必须是适合地图地理编码的短地址；
+3) 若地址不足，补全到“深圳+区+商圈”级别。
+`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: "你只输出合法 JSON。" },
+        { role: "user", content: prompt }
+      ],
+      temperature: 0.1
+    }),
+    signal: controller.signal
+  }).finally(() => clearTimeout(timer));
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error("公司信息 AI 解析失败");
+    error.status = 500;
+    error.detail = data?.error?.message || data?.message || JSON.stringify(data);
+    throw error;
+  }
+  const content = data?.choices?.[0]?.message?.content || data?.reply || "";
+  const parsed = safeJsonParse(content);
+  const companyName = normalizeText(parsed.companyName) || inferCompanyName(input);
+  const addressHint = normalizeText(parsed.addressHint);
+  if (!addressHint) {
+    const error = new Error("AI 未提取到可定位地址，请补充更具体位置描述");
+    error.status = 400;
+    throw error;
+  }
+  return {
+    companyName,
+    addressHint,
+    addressCandidates: Array.isArray(parsed.addressCandidates)
+      ? parsed.addressCandidates.map((v) => normalizeText(v)).filter(Boolean).slice(0, 6)
+      : [],
+    district: parsed.district || null,
+    bizcircle: parsed.bizcircle || null,
+    confidence: parsed.confidence || "low"
+  };
+}
+
+async function refineAddressFromWebHints(input, hints, aiConfig) {
+  const { apiKey, model, baseUrl } = aiConfig;
+  if (!apiKey || !Array.isArray(hints) || !hints.length) return null;
+  const prompt = `
+你是深圳地址纠错助手。根据用户输入和网页检索片段，提炼一个最可能可被地图定位的详细地址。
+
+用户输入：
+${input}
+
+检索片段：
+${hints
+  .map(
+    (h, idx) =>
+      `${idx + 1}. 标题：${h.title || "-"}；摘要：${h.snippet || "-"}；链接：${h.href || "-"}`
+  )
+  .join("\n")}
+
+仅返回 JSON：
+{
+  "addressHint": string,
+  "addressCandidates": string[],
+  "confidence": "high" | "medium" | "low"
+}
+`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  const response = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: "你只输出合法 JSON。" },
+        { role: "user", content: prompt }
+      ],
+      temperature: 0.1
+    }),
+    signal: controller.signal
+  }).finally(() => clearTimeout(timer));
+  const data = await response.json();
+  if (!response.ok) return null;
+  const content = data?.choices?.[0]?.message?.content || data?.reply || "";
+  const parsed = safeJsonParse(content);
+  return {
+    addressHint: normalizeText(parsed.addressHint),
+    addressCandidates: Array.isArray(parsed.addressCandidates)
+      ? parsed.addressCandidates.map((v) => normalizeText(v)).filter(Boolean).slice(0, 6)
+      : [],
+    confidence: parsed.confidence || "low"
+  };
 }
 
 function clipText(text, maxLen = 8000) {
@@ -763,81 +1224,139 @@ app.post("/api/rental/candidates", (req, res) => {
 
 app.post("/api/company/resolve", async (req, res) => {
   const input = normalizeText(req.body?.input);
-  const { apiKey, model, baseUrl } = getAiConfig();
   if (!input) {
     return res.status(400).json({ error: "请提供公司信息文本" });
   }
-  if (!apiKey) {
-    return res.status(500).json({ error: "服务端缺少 MINIMAX_API_KEY，无法执行 AI 解析" });
-  }
-
-  const prompt = `
-你是地址结构化助手。请从输入中提取公司名称和可用于地图定位的地址线索。
-
-输入内容：
-${input}
-
-仅返回 JSON：
-{
-  "companyName": string,
-  "addressHint": string,
-  "district": string | null,
-  "bizcircle": string | null,
-  "confidence": "high" | "medium" | "low"
-}
-
-规则：
-1) companyName 优先提取公司全称；
-2) addressHint 必须是适合地图地理编码的短地址；
-3) 若地址不足，补全到“深圳+区+商圈”级别。
-`;
+  const trace = [];
 
   try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: "你只输出合法 JSON。" },
-          { role: "user", content: prompt }
-        ],
-        temperature: 0.1
-      })
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      return res.status(500).json({
-        error: "公司信息 AI 解析失败",
-        detail: data?.error?.message || data?.message || JSON.stringify(data)
+    trace.push("尝试高德直接解析输入");
+    const directResolved = await resolveByAmapCandidates([input]);
+    if (directResolved) {
+      const detailed = buildDetailedAddress([
+        directResolved.result.district,
+        directResolved.result.township,
+        directResolved.result.preciseAddress
+      ]);
+      return res.json({
+        companyName: inferCompanyName(input),
+        addressHint: detailed || directResolved.result.preciseAddress,
+        preciseAddress: detailed || directResolved.result.preciseAddress,
+        district: directResolved.result.district,
+        bizcircle: directResolved.result.township,
+        confidence: "high",
+        source: "amap_direct",
+        trace
       });
     }
 
-    const content = data?.choices?.[0]?.message?.content || data?.reply || "";
-    const parsed = safeJsonParse(content);
-    const companyName = normalizeText(parsed.companyName) || input;
-    const addressHint = normalizeText(parsed.addressHint);
-    if (!addressHint) {
-      return res.status(400).json({
-        error: "AI 未提取到可定位地址，请补充更具体位置描述",
-        parsed
+    trace.push("高德直解失败，尝试 AI 结构化地址");
+    const ai = await resolveCompanyByAi(input, getAiConfig());
+    const aiCandidates = [ai.addressHint, ...(ai.addressCandidates || []), `${ai.district || ""}${ai.bizcircle || ""}${ai.addressHint}`]
+      .map((s) => normalizeText(s))
+      .filter(Boolean);
+    const aiResolved = await resolveByAmapCandidates(aiCandidates);
+    if (aiResolved) {
+      const detailed = buildDetailedAddress([
+        aiResolved.result.district || ai.district,
+        aiResolved.result.township || ai.bizcircle,
+        aiResolved.result.preciseAddress || ai.addressHint
+      ]);
+      return res.json({
+        companyName: ai.companyName,
+        addressHint: detailed || aiResolved.result.preciseAddress || ai.addressHint,
+        preciseAddress: detailed || aiResolved.result.preciseAddress || ai.addressHint,
+        district: aiResolved.result.district || ai.district || null,
+        bizcircle: aiResolved.result.township || ai.bizcircle || null,
+        confidence: "high",
+        source: "ai_fallback",
+        trace
       });
     }
 
-    res.json({
-      companyName,
-      addressHint,
-      district: parsed.district || null,
-      bizcircle: parsed.bizcircle || null,
-      confidence: parsed.confidence || "low"
+    trace.push("AI结构化 + 高德仍失败，尝试网页检索补充");
+    const webHints = await fetchWebAddressHints(`${ai.companyName || inferCompanyName(input)} 深圳 地址`);
+    const webAi = await refineAddressFromWebHints(input, webHints, getAiConfig());
+    const webCandidates = [
+      webAi?.addressHint,
+      ...(webAi?.addressCandidates || [])
+    ]
+      .map((s) => normalizeText(s))
+      .filter(Boolean);
+    const webResolved = await resolveByAmapCandidates(webCandidates);
+    if (!webResolved) {
+      // 最终兜底：即使三段解析都失败，也返回可用地址文本，避免前端流程被阻断
+      return res.json({
+        companyName: ai.companyName || inferCompanyName(input),
+        addressHint: ai.addressHint || input,
+        preciseAddress: ai.addressHint || input,
+        district: ai.district || null,
+        bizcircle: ai.bizcircle || null,
+        confidence: "low",
+        source: "raw_fallback",
+        trace: [...trace, "所有自动链路失败，回退使用原始/AI文本地址"]
+      });
+    }
+
+    const detailed = buildDetailedAddress([
+      webResolved.result.district || ai.district,
+      webResolved.result.township || ai.bizcircle,
+      webResolved.result.preciseAddress || webAi?.addressHint || ai.addressHint
+    ]);
+    return res.json({
+      companyName: ai.companyName,
+      addressHint: detailed || webResolved.result.preciseAddress || webAi?.addressHint || ai.addressHint,
+      preciseAddress: detailed || webResolved.result.preciseAddress || webAi?.addressHint || ai.addressHint,
+      district: webResolved.result.district || ai.district || null,
+      bizcircle: webResolved.result.township || ai.bizcircle || null,
+      confidence: "medium",
+      source: "web_search_fallback",
+      trace
     });
   } catch (error) {
+    if (error?.status) {
+      return res.status(error.status).json({
+        error: error.message || "公司信息解析失败",
+        detail: error.detail || null
+      });
+    }
     res.status(500).json({
-      error: "公司信息 AI 解析失败",
+      error: "公司信息解析失败",
       detail: String(error)
+    });
+  }
+});
+
+app.post("/api/company/resolve-candidates", async (req, res) => {
+  const input = normalizeText(req.body?.input);
+  const traceId = `rc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  appendResolveLog(traceId, "request_received", { input });
+  if (!input) {
+    appendResolveLog(traceId, "request_invalid", { reason: "empty_input" });
+    return res.status(400).json({ error: "请提供公司信息文本" });
+  }
+  try {
+    appendResolveLog(traceId, "build_candidates_start", {});
+    const result = await buildCompanyResolveCandidates(input, traceId);
+    appendResolveLog(traceId, "build_candidates_success", {
+      companyName: result.companyName,
+      candidateCount: Array.isArray(result.candidates) ? result.candidates.length : 0,
+      candidates: (result.candidates || []).map((c) => ({
+        address: c.address,
+        source: c.source,
+        confidence: c.confidence
+      }))
+    });
+    res.json({ ...result, traceId });
+  } catch (error) {
+    appendResolveLog(traceId, "build_candidates_failed", {
+      error: String(error?.message || error),
+      stack: String(error?.stack || "")
+    });
+    res.status(500).json({
+      error: "公司信息解析失败",
+      detail: String(error),
+      traceId
     });
   }
 });
@@ -849,17 +1368,42 @@ app.get("/api/company/locations", (req, res) => {
   res.json(rows);
 });
 
-app.post("/api/company/locations", (req, res) => {
+app.post("/api/company/locations", async (req, res) => {
   const name = normalizeText(req.body?.name);
   const address = normalizeText(req.body?.address);
   if (!name || !address) {
     return res.status(400).json({ error: "公司名称和地址不能为空" });
   }
 
-  const result = db
-    .prepare("INSERT INTO company_locations (name, address) VALUES (?, ?)")
-    .run(name, address);
-  res.json({ id: result.lastInsertRowid, name, address });
+  let finalAddress = address;
+  try {
+    const g = (await geocodeByAmap(address)) || (await searchPoiByAmap(address));
+    if (g) {
+      finalAddress =
+        buildDetailedAddress([g.district, g.township, g.preciseAddress]) || g.preciseAddress || address;
+    }
+    if (!isDetailedAddress(finalAddress)) {
+      try {
+        const ai = await resolveCompanyByAi(`${name}，${address}`, getAiConfig());
+        const g2 = (await geocodeByAmap(ai.addressHint)) || (await searchPoiByAmap(ai.addressHint));
+        if (g2) {
+          finalAddress =
+            buildDetailedAddress([g2.district, g2.township, g2.preciseAddress]) ||
+            g2.preciseAddress ||
+            finalAddress;
+        } else if (ai.addressHint) {
+          finalAddress = buildDetailedAddress([ai.district, ai.bizcircle, ai.addressHint]) || finalAddress;
+        }
+      } catch {
+        // AI 回退失败不阻塞保存
+      }
+    }
+  } catch {
+    // geocode 失败时回退到输入地址
+  }
+
+  const result = db.prepare("INSERT INTO company_locations (name, address) VALUES (?, ?)").run(name, finalAddress);
+  res.json({ id: result.lastInsertRowid, name, address: finalAddress });
 });
 
 app.delete("/api/company/locations/:id", (req, res) => {

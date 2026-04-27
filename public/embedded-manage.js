@@ -10,12 +10,20 @@ const companyRawInputEl = document.getElementById("companyRawInput");
 const addCompanyBtn = document.getElementById("addCompanyBtn");
 const refreshCompanyBtn = document.getElementById("refreshCompanyBtn");
 const companyListEl = document.getElementById("companyList");
+const companyCandidatePanelEl = document.getElementById("companyCandidatePanel");
 const aiBaseUrlEl = document.getElementById("aiBaseUrl");
 const aiApiKeyEl = document.getElementById("aiApiKey");
 const aiModelEl = document.getElementById("aiModel");
 const saveSettingsBtnEl = document.getElementById("saveSettingsBtn");
 const reloadSettingsBtnEl = document.getElementById("reloadSettingsBtn");
 const settingsNoticeEl = document.getElementById("settingsNotice");
+const metroSettingsNoticeEl = document.getElementById("metroSettingsNotice");
+const metroLineCheckboxEls = Array.from(document.querySelectorAll(".metro-line-checkbox"));
+const aiRecommendMetroBtnEl = document.getElementById("aiRecommendMetroBtn");
+const DEFAULT_ALL_METRO_LINES = [
+  "line1","line2","line3","line4","line5","line6","line7","line8",
+  "line9","line10","line11","line12","line13","line14","line16","line20"
+];
 
 const filterKeywordEl = document.getElementById("filterKeyword");
 const filterStatusEl = document.getElementById("filterStatus");
@@ -51,10 +59,46 @@ function setLocationNotice(text, isError = false) {
   locationNoticeEl.textContent = text;
   locationNoticeEl.style.color = isError ? "#f87171" : "#94a3b8";
 }
+function hideCompanyCandidates() {
+  if (!companyCandidatePanelEl) return;
+  companyCandidatePanelEl.style.display = "none";
+  companyCandidatePanelEl.innerHTML = "";
+}
 function setSettingsNotice(text, isError = false) {
   if (!settingsNoticeEl) return;
   settingsNoticeEl.textContent = text;
   settingsNoticeEl.style.color = isError ? "#f87171" : "#94a3b8";
+}
+function setMetroSettingsNotice(text, isError = false) {
+  if (!metroSettingsNoticeEl) return;
+  metroSettingsNoticeEl.textContent = text;
+  metroSettingsNoticeEl.style.color = isError ? "#f87171" : "#94a3b8";
+}
+function toFriendlyFetchError(error) {
+  const msg = String(error?.message || error || "");
+  if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
+    return "无法连接后端服务（http://localhost:3000），请确认服务已启动并刷新页面重试";
+  }
+  return msg || "请求失败";
+}
+async function fetchJsonSafe(url, options = {}) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch (error) {
+    throw new Error(toFriendlyFetchError(error));
+  }
+  const text = await response.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { error: text || "服务返回了非 JSON 内容" };
+  }
+  if (!response.ok) {
+    throw new Error(data?.error || data?.detail || `请求失败（HTTP ${response.status}）`);
+  }
+  return data;
 }
 async function streamAnalyze(payload, onEvent) {
   const response = await fetch("/api/rental/analyze-stream", {
@@ -81,6 +125,30 @@ async function streamAnalyze(payload, onEvent) {
 function notifyMap(type) {
   const frame = document.querySelector(".map-stage iframe");
   frame?.contentWindow?.postMessage({ type }, "*");
+}
+function postMapMessage(payload) {
+  const frame = document.querySelector(".map-stage iframe");
+  frame?.contentWindow?.postMessage(payload, "*");
+}
+function getSelectedMetroLineKeys() {
+  return metroLineCheckboxEls.filter((el) => el.checked).map((el) => el.value);
+}
+function applyMetroLineSettings() {
+  const selectedLineKeys = getSelectedMetroLineKeys();
+  localStorage.setItem("metroLineSelection", JSON.stringify(selectedLineKeys));
+  postMapMessage({ type: "METRO_HIGHLIGHT_SETTINGS", selectedLineKeys });
+  setMetroSettingsNotice(`已应用地铁线勾选：${selectedLineKeys.length ? selectedLineKeys.join(", ") : "无"}`);
+}
+function restoreMetroLineSettings() {
+  let selected = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem("metroLineSelection") || "[]");
+    if (Array.isArray(saved)) selected = saved;
+  } catch {}
+  metroLineCheckboxEls.forEach((el) => {
+    el.checked = selected.includes(el.value);
+  });
+  postMapMessage({ type: "METRO_HIGHLIGHT_SETTINGS", selectedLineKeys: selected });
 }
 function startAnalyzeProgress(urlProvided) {
   if (analyzeProgressTimer) clearInterval(analyzeProgressTimer);
@@ -406,28 +474,75 @@ addCompanyBtn.addEventListener("click", async () => {
   const input = companyRawInputEl.value.trim();
   if (!input) return setLocationNotice("请先填写公司信息文本", true);
   addCompanyBtn.disabled = true;
-  setLocationNotice("正在 AI 解析公司位置...");
+  setLocationNotice("正在高德地图解析位置（失败将回退AI）...");
+  hideCompanyCandidates();
   try {
-    const resolveResp = await fetch("/api/company/resolve", {
+    const resolved = await fetchJsonSafe("/api/company/resolve-candidates", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ input })
     });
-    const resolved = await resolveResp.json();
-    if (!resolveResp.ok) throw new Error(resolved.error || "AI 解析失败");
-    const saveResp = await fetch("/api/company/locations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: resolved.companyName, address: resolved.addressHint })
-    });
-    const saved = await saveResp.json();
-    if (!saveResp.ok) throw new Error(saved.error || "保存位置失败");
-    companyRawInputEl.value = "";
-    setLocationNotice(`位置已添加：${saved.name}`);
-    await loadCompanyLocations();
-    notifyMap("COMPANY_LOCATIONS_UPDATED");
+    const candidates = Array.isArray(resolved?.candidates) ? resolved.candidates : [];
+    if (!candidates.length) throw new Error("未解析到可用地址候选");
+
+    const saveChosenCandidate = async (candidate) => {
+      const saved = await fetchJsonSafe("/api/company/locations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: resolved.companyName || input,
+          address: candidate.address
+        })
+      });
+      companyRawInputEl.value = "";
+      setLocationNotice(`位置已添加：${saved.name}（${candidate.source || "候选"}）`);
+      hideCompanyCandidates();
+      await loadCompanyLocations();
+      notifyMap("COMPANY_LOCATIONS_UPDATED");
+      setMetroSettingsNotice("位置已更新，正在自动执行 AI 推荐勾选...");
+      setTimeout(() => {
+        postMapMessage({ type: "REQUEST_METRO_RECOMMEND" });
+      }, 450);
+    };
+
+    if (candidates.length === 1) {
+      await saveChosenCandidate(candidates[0]);
+    } else if (companyCandidatePanelEl) {
+      companyCandidatePanelEl.style.display = "block";
+      companyCandidatePanelEl.innerHTML = `
+        <div><strong>识别到多个地址候选，请选择一条保存：</strong></div>
+        <div style="margin-top:8px;display:grid;gap:8px;">
+          ${candidates
+            .map(
+              (item, idx) => `
+              <button type="button" class="ghost company-candidate-btn" data-index="${idx}">
+                #${idx + 1} ${esc(item.address)}（${esc(item.source || "候选")}）
+              </button>
+            `
+            )
+            .join("")}
+        </div>
+      `;
+      companyCandidatePanelEl.querySelectorAll(".company-candidate-btn").forEach((el) => {
+        el.addEventListener("click", async () => {
+          const idx = Number(el.getAttribute("data-index"));
+          const chosen = candidates[idx];
+          if (!chosen) return;
+          addCompanyBtn.disabled = true;
+          setLocationNotice("正在保存你选择的地址...");
+          try {
+            await saveChosenCandidate(chosen);
+          } catch (error) {
+            setLocationNotice(toFriendlyFetchError(error), true);
+          } finally {
+            addCompanyBtn.disabled = false;
+          }
+        });
+      });
+      setLocationNotice(`请从 ${candidates.length} 条候选中选择一条保存`);
+    }
   } catch (error) {
-    setLocationNotice(String(error.message || error), true);
+    setLocationNotice(toFriendlyFetchError(error), true);
   } finally {
     addCompanyBtn.disabled = false;
   }
@@ -435,6 +550,27 @@ addCompanyBtn.addEventListener("click", async () => {
 refreshCompanyBtn.addEventListener("click", loadCompanyLocations);
 if (saveSettingsBtnEl) saveSettingsBtnEl.addEventListener("click", saveAiSettings);
 if (reloadSettingsBtnEl) reloadSettingsBtnEl.addEventListener("click", loadAiSettings);
+if (aiRecommendMetroBtnEl) {
+  aiRecommendMetroBtnEl.addEventListener("click", () => {
+    setMetroSettingsNotice("正在根据位置列表推荐地铁线...");
+    postMapMessage({ type: "REQUEST_METRO_RECOMMEND" });
+  });
+}
+metroLineCheckboxEls.forEach((el) => {
+  el.addEventListener("change", applyMetroLineSettings);
+});
+window.addEventListener("message", (event) => {
+  if (event?.data?.type !== "METRO_RECOMMEND_RESULT") return;
+  const recommended = Array.isArray(event?.data?.recommendedLineKeys) ? event.data.recommendedLineKeys : [];
+  metroLineCheckboxEls.forEach((el) => {
+    el.checked = recommended.includes(el.value);
+  });
+  applyMetroLineSettings();
+  setMetroSettingsNotice(
+    `AI推荐完成：${recommended.length ? recommended.join(", ") : "未识别到附近重点线"}`,
+    !recommended.length
+  );
+});
 
 [filterKeywordEl, filterStatusEl, filterDecisionEl, filterLayoutEl, filterPriceRangeEl, sortByEl].forEach((el) => {
   el.addEventListener("input", () => {
@@ -459,3 +595,4 @@ nextPageBtnEl.addEventListener("click", () => {
 loadUserListings().catch((error) => setNotice(String(error.message || error), true));
 loadCompanyLocations().catch((error) => setLocationNotice(String(error.message || error), true));
 loadAiSettings();
+setTimeout(restoreMetroLineSettings, 500);

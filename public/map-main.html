@@ -296,10 +296,12 @@ const colorTiers = [
 ];
 const zoneLayers = [];
 const aiZoneLayers = [];
+const commuteRingLayers = [];
 const geocodeCache = new Map();
 let latestAiRows = [];
 let isAiOverlayVisible = true;
 const companyMarkers = new Map();
+const companyCenters = [];
 const map=L.map("map",{center:CENTER,zoom:12,zoomControl:true,attributionControl:false});
 L.tileLayer("https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}",{subdomains:["1","2","3","4"],maxZoom:18}).addTo(map);
 L.marker(CENTER,{icon:L.divIcon({className:"",html:'<div class="center-marker"></div>',iconSize:[16,16],iconAnchor:[8,8]})}).addTo(map).bindPopup('<div class="popup-content"><div class="popup-name">📍 您的地址</div><div class="popup-info">文昌南街9号东部工业区A2栋202</div></div>');
@@ -326,40 +328,143 @@ const ringRadii = [
 ];
 const ringColors = ["#ef4444", "#f97316", "#facc15", "#22c55e"];
 
-ringRadii.forEach((radius, index) => {
-  L.circle(COMPANY_CENTER, {
-    radius,
-    color: ringColors[index],
-    weight: 1.2 + index * 0.5,
-    dashArray: index === ringRadii.length - 1 ? "8,6" : "4,8",
-    fillColor: "transparent",
-    fillOpacity: 0,
-    opacity: 0.5 + index * 0.15
-  }).addTo(map);
+function clearCommuteRings() {
+  while (commuteRingLayers.length) {
+    const layer = commuteRingLayers.pop();
+    map.removeLayer(layer);
+  }
+}
 
-  const km = (radius / 1000).toFixed(1);
-  const labelLat = COMPANY_CENTER[0] + radius / 111000;
-  L.marker([labelLat, COMPANY_CENTER[1]], {
-    icon: L.divIcon({
-      className: "metro-line-label",
-      html: `${index + 1}圈 · ${km}km`,
-      iconAnchor: [28, 10]
-    }),
-    interactive: false
-  }).addTo(map);
-});
+function renderCommuteRings() {
+  clearCommuteRings();
+  const centers = companyCenters.length
+    ? companyCenters
+    : [{ name: "默认通勤中心", lat: COMPANY_CENTER[0], lng: COMPANY_CENTER[1] }];
+  centers.forEach((center) => {
+    ringRadii.forEach((radius, index) => {
+      const ring = L.circle([center.lat, center.lng], {
+        radius,
+        color: ringColors[index],
+        weight: 1.2 + index * 0.5,
+        dashArray: index === ringRadii.length - 1 ? "8,6" : "4,8",
+        fillColor: "transparent",
+        fillOpacity: 0,
+        opacity: 0.5 + index * 0.15
+      }).addTo(map);
+      commuteRingLayers.push(ring);
+
+      const km = (radius / 1000).toFixed(1);
+      const labelLat = center.lat + radius / 111000;
+      const label = L.marker([labelLat, center.lng], {
+        icon: L.divIcon({
+          className: "metro-line-label",
+          html: `${center.name} · ${index + 1}圈 · ${km}km`,
+          iconAnchor: [58, 10]
+        }),
+        interactive: false
+      }).addTo(map);
+      commuteRingLayers.push(label);
+    });
+  });
+}
 const locations={metro:[{name:"侨城北",lat:22.5431,lng:113.9795},{name:"侨城东",lat:22.5415,lng:113.9920}],landmarks:[{name:"世界之窗",lat:22.5348,lng:113.9747},{name:"OCT创意园",lat:22.5385,lng:113.9860}]};
 locations.metro.forEach(loc=>L.marker([loc.lat,loc.lng],{icon:L.divIcon({className:"loc-label loc-metro",html:`🚇 ${loc.name}`,iconAnchor:[30,7]}),interactive:false}).addTo(map));
 locations.landmarks.forEach(loc=>L.marker([loc.lat,loc.lng],{icon:L.divIcon({className:"loc-label loc-landmark",html:`📍 ${loc.name}`,iconAnchor:[30,7]}),interactive:false}).addTo(map));
 
 // 重点突出：通过高德 LineSearch 获取真实地铁线轨迹（非手工直线）
 const metroHighlightLayers = [];
+const metroLineStopsCache = new Map();
+const METRO_RECOMMEND_DISTANCE_METERS = 1000;
+const SHENZHEN_BOUNDS = {
+  minLat: 22.35,
+  maxLat: 22.90,
+  minLng: 113.70,
+  maxLng: 114.70
+};
+const SHENZHEN_ADCODE_PREFIX = "4403";
+const SHENZHEN_CITY_CODE = "0755";
+const METRO_MAX_VISUAL_DISTANCE_METERS = 25000;
+
+function isShenzhenStop(stop) {
+  const adcode = String(stop?.adcode || "");
+  const citycode = String(stop?.citycode || "");
+  if (adcode) return adcode.startsWith(SHENZHEN_ADCODE_PREFIX);
+  if (citycode) return citycode === SHENZHEN_CITY_CODE;
+  const lat = Number(stop?.location?.lat);
+  const lng = Number(stop?.location?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  return (
+    lat >= SHENZHEN_BOUNDS.minLat &&
+    lat <= SHENZHEN_BOUNDS.maxLat &&
+    lng >= SHENZHEN_BOUNDS.minLng &&
+    lng <= SHENZHEN_BOUNDS.maxLng
+  );
+}
+
+function isNearAnyCenter(lat, lng, maxMeters = METRO_MAX_VISUAL_DISTANCE_METERS) {
+  const centers = companyCenters.length
+    ? companyCenters
+    : [{ lat: COMPANY_CENTER[0], lng: COMPANY_CENTER[1] }];
+  return centers.some((center) => {
+    const d = haversineMeters([center.lat, center.lng], [lat, lng]);
+    return d <= maxMeters;
+  });
+}
+const METRO_LINE_OPTIONS = {
+  line1: { key: "line1", name: "1号线", query: "深圳地铁1号线", station: "侨城东", color: "#ef4444", glow: "#fca5a5" },
+  line2: { key: "line2", name: "2号线", query: "深圳地铁2号线", station: "侨城北", color: "#22c55e", glow: "#86efac" },
+  line3: { key: "line3", name: "3号线", query: "深圳地铁3号线", station: "老街", color: "#f59e0b", glow: "#fdba74" },
+  line4: { key: "line4", name: "4号线", query: "深圳地铁4号线", station: "市民中心", color: "#06b6d4", glow: "#67e8f9" },
+  line5: { key: "line5", name: "5号线", query: "深圳地铁5号线", station: "兴东", color: "#14b8a6", glow: "#5eead4" },
+  line6: { key: "line6", name: "6号线", query: "深圳地铁6号线", station: "深圳北站", color: "#84cc16", glow: "#bef264" },
+  line7: { key: "line7", name: "7号线", query: "深圳地铁7号线", station: "西丽", color: "#8b5cf6", glow: "#c4b5fd" },
+  line8: { key: "line8", name: "8号线", query: "深圳地铁8号线", station: "盐田路", color: "#0ea5e9", glow: "#7dd3fc" },
+  line9: { key: "line9", name: "9号线", query: "深圳地铁9号线", station: "红岭", color: "#eab308", glow: "#fde047" },
+  line10: { key: "line10", name: "10号线", query: "深圳地铁10号线", station: "岗厦北", color: "#f43f5e", glow: "#fda4af" },
+  line11: { key: "line11", name: "11号线", query: "深圳地铁11号线", station: "前海湾", color: "#6366f1", glow: "#a5b4fc" },
+  line12: { key: "line12", name: "12号线", query: "深圳地铁12号线", station: "南头古城", color: "#16a34a", glow: "#86efac" },
+  line13: { key: "line13", name: "13号线", query: "深圳地铁13号线", station: "后海", color: "#0891b2", glow: "#67e8f9" },
+  line14: { key: "line14", name: "14号线", query: "深圳地铁14号线", station: "岗厦北", color: "#a855f7", glow: "#d8b4fe" },
+  line16: { key: "line16", name: "16号线", query: "深圳地铁16号线", station: "大运", color: "#ea580c", glow: "#fdba74" },
+  line20: { key: "line20", name: "20号线", query: "深圳地铁20号线", station: "机场北", color: "#0f766e", glow: "#5eead4" }
+};
+let selectedMetroLineKeys = [];
+
+function clearMetroHighlights() {
+  while (metroHighlightLayers.length) {
+    const layer = metroHighlightLayers.pop();
+    map.removeLayer(layer);
+  }
+}
 
 function addMetroPath(path, color, glowColor) {
   if (!path || !path.length) return;
+  const toNumber = (v) => {
+    if (typeof v === "number") return v;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const getLatLng = (p) => {
+    if (!p) return null;
+    let lat = null;
+    let lng = null;
+    if (typeof p.lat === "number") lat = p.lat;
+    else if (typeof p.getLat === "function") lat = p.getLat();
+    else if (typeof p.latitude === "number") lat = p.latitude;
+    else lat = toNumber(p.lat ?? p.latitude);
+
+    if (typeof p.lng === "number") lng = p.lng;
+    else if (typeof p.getLng === "function") lng = p.getLng();
+    else if (typeof p.longitude === "number") lng = p.longitude;
+    else lng = toNumber(p.lng ?? p.longitude);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return [lat, lng];
+  };
   const latlngs = path
-    .map((p) => [p.lat, p.lng])
-    .filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    .map((p) => getLatLng(p))
+    .filter(Boolean)
+    .filter(([lat, lng]) => lat >= SHENZHEN_BOUNDS.minLat && lat <= SHENZHEN_BOUNDS.maxLat && lng >= SHENZHEN_BOUNDS.minLng && lng <= SHENZHEN_BOUNDS.maxLng);
   if (latlngs.length < 2) return;
 
   const main = L.polyline(latlngs, {
@@ -377,26 +482,60 @@ function addMetroPath(path, color, glowColor) {
   metroHighlightLayers.push(main, glow);
 }
 
-function extractPolylinePath(lineResult, preferredStationName) {
+function pickBestLineInfo(lineResult, preferredStationName) {
   const lines = lineResult?.lineInfo || [];
-  if (!lines.length) return [];
+  if (!lines.length) return null;
   const lineWithStation = lines.find((line) =>
     (line?.via_stops || []).some((stop) => stop.name === preferredStationName)
   );
-  const chosenLine = lineWithStation || lines[0];
+  if (lineWithStation) return lineWithStation;
+  const withPath = lines.filter((line) => Array.isArray(line?.path) && line.path.length > 1);
+  if (withPath.length) {
+    return withPath.sort((a, b) => (b.path?.length || 0) - (a.path?.length || 0))[0];
+  }
+  return lines[0];
+}
+
+function extractPolylinePath(lineResult, preferredStationName) {
+  const chosenLine = pickBestLineInfo(lineResult, preferredStationName);
   return chosenLine?.path || [];
 }
 
 function renderFocusedMetroStations(stops, lineName, color) {
   if (!Array.isArray(stops)) return;
-  const maxDistanceDeg = 0.075; // 约 8km 范围内，避免地图过载
-  stops.forEach((stop) => {
-    const lat = stop?.location?.lat;
-    const lng = stop?.location?.lng;
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-    if (Math.abs(lat - CENTER[0]) > maxDistanceDeg || Math.abs(lng - CENTER[1]) > maxDistanceDeg) return;
+  const toNumber = (v) => {
+    if (typeof v === "number") return v;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  const getStopLatLng = (stop) => {
+    const loc = stop?.location;
+    let lat = null;
+    let lng = null;
+    if (typeof loc?.lat === "number") lat = loc.lat;
+    else if (typeof loc?.getLat === "function") lat = loc.getLat();
+    else lat = toNumber(loc?.lat);
 
-    L.marker([lat, lng], {
+    if (typeof loc?.lng === "number") lng = loc.lng;
+    else if (typeof loc?.getLng === "function") lng = loc.getLng();
+    else lng = toNumber(loc?.lng);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return { lat, lng };
+  };
+  const seen = new Set();
+  stops.forEach((stop) => {
+    if (!isShenzhenStop(stop)) return;
+    const point = getStopLatLng(stop);
+    if (!point) return;
+    const { lat, lng } = point;
+    if (!isNearAnyCenter(lat, lng)) return;
+    if (lat < SHENZHEN_BOUNDS.minLat || lat > SHENZHEN_BOUNDS.maxLat || lng < SHENZHEN_BOUNDS.minLng || lng > SHENZHEN_BOUNDS.maxLng) return;
+    const key = `${stop?.name || ""}_${lat.toFixed(6)}_${lng.toFixed(6)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+
+    const marker = L.marker([lat, lng], {
       icon: L.divIcon({
         className: "",
         html: `<div class="metro-station-focus-dot" style="background:${color};border:2px solid #ffffff;"></div>`,
@@ -406,8 +545,9 @@ function renderFocusedMetroStations(stops, lineName, color) {
     }).addTo(map).bindPopup(
       `<div class="popup-content"><div class="popup-name">🚇 ${stop.name}</div><div class="popup-info">重点地铁站<br>${lineName}<br>已加入重点通勤观察。</div></div>`
     );
+    metroHighlightLayers.push(marker);
 
-    L.marker([lat + 0.00035, lng], {
+    const label = L.marker([lat + 0.00035, lng], {
       icon: L.divIcon({
         className: "metro-station-focus-label",
         html: `${lineName} · ${stop.name}`,
@@ -415,10 +555,43 @@ function renderFocusedMetroStations(stops, lineName, color) {
       }),
       interactive: false
     }).addTo(map);
+    metroHighlightLayers.push(label);
   });
 }
 
-function highlightMetroLinesFromAmap() {
+function searchMetroLine(lineSearch, option, draw = true) {
+  return new Promise((resolve) => {
+    lineSearch.search(option.query, (status, result) => {
+      if (status !== "complete" || !result) return resolve();
+      const rawLineInfos = Array.isArray(result?.lineInfo) ? result.lineInfo : [];
+      const lineInfos = rawLineInfos.filter((line) => {
+        const stops = Array.isArray(line?.via_stops) ? line.via_stops : [];
+        if (!stops.length) return false;
+        return stops.some((stop) => isShenzhenStop(stop));
+      });
+      if (!lineInfos.length) return resolve();
+      if (draw) {
+        lineInfos.forEach((line) => {
+          const path = Array.isArray(line?.path) ? line.path : [];
+          addMetroPath(path, option.color, option.glow);
+        });
+      }
+      const mergedStops = [];
+      lineInfos.forEach((line) => {
+        const stops = Array.isArray(line?.via_stops) ? line.via_stops : [];
+        stops.forEach((stop) => mergedStops.push(stop));
+      });
+      const stops = mergedStops;
+      metroLineStopsCache.set(option.key, stops);
+      if (draw) renderFocusedMetroStations(stops, option.name, option.color);
+      resolve();
+    });
+  });
+}
+
+async function ensureMetroLineStops(keys = []) {
+  const needed = keys.filter((k) => METRO_LINE_OPTIONS[k] && !metroLineStopsCache.has(k));
+  if (!needed.length) return;
   if (!window.AMap || !AMap.LineSearch) return;
   const lineSearch = new AMap.LineSearch({
     city: "深圳",
@@ -426,88 +599,74 @@ function highlightMetroLinesFromAmap() {
     pageIndex: 1,
     pageSize: 5
   });
-
-  lineSearch.search("深圳地铁2号线", (status2, result2) => {
-    if (status2 === "complete" && result2) {
-      const path = extractPolylinePath(result2, "侨城北");
-      addMetroPath(path, "#22c55e", "#86efac");
-      const line = (result2?.lineInfo || []).find((item) =>
-        (item?.via_stops || []).some((s) => s.name === "侨城北")
-      );
-      renderFocusedMetroStations(line?.via_stops || [], "2号线", "#22c55e");
-    }
-  });
-
-  lineSearch.search("深圳地铁1号线", (status1, result1) => {
-    if (status1 === "complete" && result1) {
-      const path = extractPolylinePath(result1, "侨城东");
-      addMetroPath(path, "#ef4444", "#fca5a5");
-      const line = (result1?.lineInfo || []).find((item) =>
-        (item?.via_stops || []).some((s) => s.name === "侨城东")
-      );
-      renderFocusedMetroStations(line?.via_stops || [], "1号线", "#ef4444");
-    }
-  });
-
-  lineSearch.search("深圳地铁7号线", (status7, result7) => {
-    if (status7 === "complete" && result7) {
-      const path = extractPolylinePath(result7, "西丽");
-      addMetroPath(path, "#8b5cf6", "#c4b5fd");
-      const line = (result7?.lineInfo || []).find((item) =>
-        (item?.via_stops || []).some((s) => s.name === "西丽" || s.name === "西丽湖")
-      );
-      renderFocusedMetroStations(line?.via_stops || [], "7号线", "#8b5cf6");
-    }
-  });
-
-  lineSearch.search("深圳地铁5号线", (status5, result5) => {
-    if (status5 === "complete" && result5) {
-      const path = extractPolylinePath(result5, "兴东");
-      addMetroPath(path, "#14b8a6", "#5eead4");
-      const line = (result5?.lineInfo || []).find((item) =>
-        (item?.via_stops || []).some((s) => s.name === "兴东")
-      );
-      renderFocusedMetroStations(line?.via_stops || [], "5号线", "#14b8a6");
-    }
-  });
+  for (const key of needed) {
+    // eslint-disable-next-line no-await-in-loop
+    await searchMetroLine(lineSearch, METRO_LINE_OPTIONS[key], false);
+  }
 }
 
+async function highlightMetroLinesFromAmap() {
+  if (!window.AMap || !AMap.LineSearch) return;
+  clearMetroHighlights();
+  const lineSearch = new AMap.LineSearch({
+    city: "深圳",
+    extensions: "all",
+    pageIndex: 1,
+    pageSize: 5
+  });
+  const keys = selectedMetroLineKeys.filter((k) => METRO_LINE_OPTIONS[k]);
+  for (const key of keys) {
+    // eslint-disable-next-line no-await-in-loop
+    await searchMetroLine(lineSearch, METRO_LINE_OPTIONS[key], true);
+  }
+}
 highlightMetroLinesFromAmap();
 
-L.marker([22.546, 113.981], {
-  icon: L.divIcon({
-    className: "metro-line-label",
-    html: "2号线 · 侨城北重点通勤线",
-    iconAnchor: [55, 10]
-  }),
-  interactive: false
-}).addTo(map);
-L.marker([22.542, 113.989], {
-  icon: L.divIcon({
-    className: "metro-line-label",
-    html: "1号线 · 侨城东重点通勤线",
-    iconAnchor: [55, 10]
-  }),
-  interactive: false
-}).addTo(map);
-L.marker([22.5685, 113.957], {
-  icon: L.divIcon({
-    className: "metro-line-label",
-    html: "7号线 · 西丽/西丽湖重点通勤线",
-    iconAnchor: [66, 10]
-  }),
-  interactive: false
-}).addTo(map);
-L.marker([22.576, 113.919], {
-  icon: L.divIcon({
-    className: "metro-line-label",
-    html: "5号线 · 兴东重点通勤线",
-    iconAnchor: [58, 10]
-  }),
-  interactive: false
-}).addTo(map);
+async function getRecommendedMetroLineKeys() {
+  if (!companyCenters.length) return selectedMetroLineKeys;
+  await ensureMetroLineStops(Object.keys(METRO_LINE_OPTIONS));
+  const thresholdMeters = METRO_RECOMMEND_DISTANCE_METERS;
+  const getStopLatLng = (stop) => {
+    const loc = stop?.location;
+    const toNumber = (v) => {
+      if (typeof v === "number") return v;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+    let lat = null;
+    let lng = null;
+    if (typeof loc?.lat === "number") lat = loc.lat;
+    else if (typeof loc?.getLat === "function") lat = loc.getLat();
+    else lat = toNumber(loc?.lat);
 
-const focusBrew = COMPANY_CENTER;
+    if (typeof loc?.lng === "number") lng = loc.lng;
+    else if (typeof loc?.getLng === "function") lng = loc.getLng();
+    else lng = toNumber(loc?.lng);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return { lat, lng };
+  };
+  const scored = Object.keys(METRO_LINE_OPTIONS).map((key) => {
+    const stops = metroLineStopsCache.get(key) || [];
+    let best = Number.POSITIVE_INFINITY;
+    companyCenters.forEach((center) => {
+      stops.forEach((stop) => {
+        const point = getStopLatLng(stop);
+        if (!point) return;
+        const { lat, lng } = point;
+        const d = haversineMeters([center.lat, center.lng], [lat, lng]);
+        if (d < best) best = d;
+      });
+    });
+    return { key, best };
+  });
+  const picked = scored
+    .filter((s) => Number.isFinite(s.best) && s.best <= thresholdMeters)
+    .sort((a, b) => a.best - b.best)
+    .map((s) => s.key);
+  return picked;
+}
+
 function addCompanyMarker(name, point, address = "") {
   const marker = L.marker([point.lat, point.lng], {
     icon: L.divIcon({
@@ -551,9 +710,11 @@ async function loadCompanyMarkersFromServer() {
 
   // 清空已有公司标记
   Array.from(companyMarkers.keys()).forEach((name) => removeCompanyMarker(name));
+  companyCenters.length = 0;
 
   if (!rows.length) {
-    addCompanyMarker("现象创新(深圳)科技有限公司", { lat: focusBrew[0], lng: focusBrew[1] });
+    renderCommuteRings();
+    await renderAiZones(latestAiRows);
     return;
   }
 
@@ -561,11 +722,16 @@ async function loadCompanyMarkersFromServer() {
     const point = await geocodeWithAmap(`深圳${row.address}`);
     if (!point) continue;
     addCompanyMarker(row.name, point, row.address);
+    companyCenters.push({ name: row.name, lat: point.lat, lng: point.lng });
   }
+  await highlightMetroLinesFromAmap();
+  renderCommuteRings();
+  await renderAiZones(latestAiRows);
 }
 
 loadCompanyMarkersFromServer().catch(() => {
-  addCompanyMarker("现象创新(深圳)科技有限公司", { lat: focusBrew[0], lng: focusBrew[1] });
+  companyCenters.length = 0;
+  renderCommuteRings();
 });
 
 L.marker(XIXIANG_REF, {
@@ -713,7 +879,20 @@ function getAiPaletteByDecision(item) {
 }
 
 function getAiPaletteByRing(anchor) {
-  const distance = haversineMeters(COMPANY_CENTER, [anchor.lat, anchor.lng]);
+  const centers = companyCenters.length
+    ? companyCenters
+    : [{ name: "默认通勤中心", lat: COMPANY_CENTER[0], lng: COMPANY_CENTER[1] }];
+  let nearest = centers[0];
+  let nearestDistance = haversineMeters([nearest.lat, nearest.lng], [anchor.lat, anchor.lng]);
+  for (let i = 1; i < centers.length; i += 1) {
+    const c = centers[i];
+    const d = haversineMeters([c.lat, c.lng], [anchor.lat, anchor.lng]);
+    if (d < nearestDistance) {
+      nearest = c;
+      nearestDistance = d;
+    }
+  }
+  const distance = nearestDistance;
   let ringIndex = ringRadii.findIndex((radius) => distance <= radius);
   if (ringIndex < 0) ringIndex = ringRadii.length - 1;
   const ringColor = ringColors[ringIndex] || ringColors[ringColors.length - 1];
@@ -726,7 +905,8 @@ function getAiPaletteByRing(anchor) {
   return {
     color: ringColor,
     fill: ringFill,
-    ringLabel: `${ringIndex + 1}圈`
+    ringLabel: `${ringIndex + 1}圈`,
+    nearestCenterName: nearest.name
   };
 }
 
@@ -784,7 +964,7 @@ async function renderAiZones(rows) {
     }).addTo(map);
 
     marker.bindPopup(
-      `<div class="popup-content"><div class="popup-name">${item.title || "AI房源"}</div><div class="popup-price">¥${item.rentMonthly}<span>/月</span></div><div class="popup-info">🤖 AI筛选：${decisionPalette.label} · ${item.score ?? 0}分<br>🟠 通勤圈层：${ringPalette.ringLabel}<br>📍 ${[item.address, item.district, item.bizcircle, item.metroStation].filter(Boolean).join(" / ") || "区域待补充"}<br>📌 定位方式：${geocoded ? "真实地址地理编码" : "片区近似定位"}<br>🧾 状态：${item.status || "待筛选"}</div><div class="popup-source">📝 ${item.analysis || "暂无分析说明"}</div></div>`
+      `<div class="popup-content"><div class="popup-name">${item.title || "AI房源"}</div><div class="popup-price">¥${item.rentMonthly}<span>/月</span></div><div class="popup-info">🤖 AI筛选：${decisionPalette.label} · ${item.score ?? 0}分<br>🟠 通勤圈层：${ringPalette.ringLabel}（中心：${ringPalette.nearestCenterName}）<br>📍 ${[item.address, item.district, item.bizcircle, item.metroStation].filter(Boolean).join(" / ") || "区域待补充"}<br>📌 定位方式：${geocoded ? "真实地址地理编码" : "片区近似定位"}<br>🧾 状态：${item.status || "待筛选"}</div><div class="popup-source">📝 ${item.analysis || "暂无分析说明"}</div></div>`
     );
     aiZoneLayers.push(marker);
   }
@@ -883,7 +1063,20 @@ async function loadRadarSources() {
 
 loadRadarSources();
 setInterval(loadRadarSources, 30000);
-window.addEventListener("message", (event) => {
+window.addEventListener("message", async (event) => {
+  if (event?.data?.type === "METRO_HIGHLIGHT_SETTINGS") {
+    const keys = Array.isArray(event?.data?.selectedLineKeys) ? event.data.selectedLineKeys : [];
+    selectedMetroLineKeys = keys.filter((k) => METRO_LINE_OPTIONS[k]);
+    highlightMetroLinesFromAmap();
+    return;
+  }
+  if (event?.data?.type === "REQUEST_METRO_RECOMMEND") {
+    const recommendedLineKeys = await getRecommendedMetroLineKeys();
+    selectedMetroLineKeys = recommendedLineKeys;
+    await highlightMetroLinesFromAmap();
+    window.parent?.postMessage({ type: "METRO_RECOMMEND_RESULT", recommendedLineKeys }, "*");
+    return;
+  }
   if (event?.data?.type === "RADAR_DATA_UPDATED") {
     loadRadarSources();
     return;

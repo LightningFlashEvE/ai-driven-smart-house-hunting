@@ -21,6 +21,9 @@ function notifyMapRadarUpdated() {
 function notifyCompanyLocationsUpdated() {
   const frame = document.querySelector(".map-stage iframe");
   frame?.contentWindow?.postMessage({ type: "COMPANY_LOCATIONS_UPDATED" }, "*");
+  setTimeout(() => {
+    frame?.contentWindow?.postMessage({ type: "REQUEST_METRO_RECOMMEND" }, "*");
+  }, 450);
 }
 
 function setNotice(text, isError = false) {
@@ -306,7 +309,7 @@ async function addCompanyLocationByAi() {
     return;
   }
   addCompanyBtn.disabled = true;
-  setNotice("正在 AI 解析公司位置...");
+  setNotice("正在高德地图解析位置（失败将回退AI）...");
   try {
     const resolveResp = await fetch("/api/company/resolve", {
       method: "POST",
@@ -319,13 +322,17 @@ async function addCompanyLocationByAi() {
     const saveResp = await fetch("/api/company/locations", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: resolved.companyName, address: resolved.addressHint })
+      body: JSON.stringify({
+        name: resolved.companyName,
+        address: resolved.preciseAddress || resolved.addressHint
+      })
     });
     const saved = await saveResp.json();
     if (!saveResp.ok) throw new Error(saved.error || "保存位置失败");
 
     companyRawInputEl.value = "";
-    setNotice(`位置已添加：${saved.name}`);
+    const sourceText = resolved.source === "amap_direct" ? "高德直出" : "AI回退";
+    setNotice(`位置已添加：${saved.name}（${sourceText}）`);
     await loadCompanyLocations();
     notifyCompanyLocationsUpdated();
   } catch (error) {

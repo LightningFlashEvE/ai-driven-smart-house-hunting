@@ -17,7 +17,7 @@
         <h2>添加位置</h2>
         <div class="form-grid">
           <label class="full">
-            公司信息（AI解析）
+            公司信息（高德优先，失败回退AI）
             <textarea
               id="companyRawInput"
               rows="4"
@@ -26,11 +26,12 @@
           </label>
         </div>
         <div class="actions">
-          <button id="addCompanyBtn">AI解析并添加</button>
+          <button id="addCompanyBtn">智能解析并添加</button>
           <button id="refreshCompanyBtn" class="ghost">刷新位置列表</button>
           <a class="ghost nav-link" href="/">返回地图</a>
         </div>
         <p id="notice" class="notice"></p>
+        <div id="companyCandidatePanel" class="meta" style="display:none;"></div>
       </section>
 
       <section class="card">
