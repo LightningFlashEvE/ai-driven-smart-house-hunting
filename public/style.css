@@ -338,6 +338,18 @@ button.ghost {
   top: 0;
 }
 
+.source-site-editor {
+  display: grid;
+  gap: 6px;
+  min-width: 170px;
+}
+
+.source-site-editor select,
+.source-site-editor input {
+  width: 100%;
+  min-width: 0;
+}
+
 .table-title {
   font-weight: 700;
   color: #e2e8f0;

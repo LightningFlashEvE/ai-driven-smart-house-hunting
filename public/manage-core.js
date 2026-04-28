@@ -1,4 +1,5 @@
 const STATUS_OPTIONS = ["待筛选", "已联系", "已看房", "备选", "已排除"];
+const SOURCE_SITE_OPTIONS = ["", "自如", "58同城", "安居客", "房天下", "贝壳"];
 const DEFAULT_PAGE_SIZE = 10;
 
 function esc(text) {
@@ -543,6 +544,23 @@ export function initRentalManager(options = {}) {
       });
     });
 
+    document.querySelectorAll(".source-site-select").forEach((element) => {
+      element.addEventListener("change", async (event) => {
+        const id = event.target.getAttribute("data-id");
+        const value = event.target.value.trim();
+        const inputEl = document.querySelector(`.source-site-input[data-id="${id}"]`);
+        if (inputEl) inputEl.value = value;
+        try {
+          await updateSourceSite(id, value);
+          setNotice("来源已保存");
+          await loadUserListings();
+          onListingsUpdated();
+        } catch (error) {
+          setNotice(String(error.message || error), true);
+        }
+      });
+    });
+
     document.querySelectorAll(".delete-btn").forEach((element) => {
       element.addEventListener("click", async () => {
         try {
@@ -583,7 +601,18 @@ export function initRentalManager(options = {}) {
             <td>${esc(item.district || "-")} ${esc(item.bizcircle || "")}</td>
             <td>${esc(formatDateTime(item.createdAt))}</td>
             <td>${esc(item.decision || "谨慎")} / ${item.score ?? 0}<div class="table-sub">${esc(item.sourceType === "ai" ? "AI" : "手动")}</div></td>
-            <td><input class="source-site-input" data-id="${item.id}" value="${esc(item.sourceSite || "")}" placeholder="如：自如/58同城" list="sourceSiteOptions" /></td>
+            <td>
+              <div class="source-site-editor">
+                <select class="source-site-select" data-id="${item.id}">
+                  ${SOURCE_SITE_OPTIONS.map((option) => {
+                    const selected = option && option === (item.sourceSite || "") ? "selected" : "";
+                    const label = option || "选择预设";
+                    return `<option value="${esc(option)}" ${selected}>${esc(label)}</option>`;
+                  }).join("")}
+                </select>
+                <input class="source-site-input" data-id="${item.id}" value="${esc(item.sourceSite || "")}" placeholder="也可自己填写" />
+              </div>
+            </td>
             <td><select data-id="${item.id}" class="status-select">${STATUS_OPTIONS.map((status) => `<option value="${status}" ${status === item.status ? "selected" : ""}>${status}</option>`).join("")}</select></td>
             <td><button class="ghost delete-btn" data-id="${item.id}">删除</button></td>
           </tr>
