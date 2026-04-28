@@ -35,7 +35,9 @@ initLocationManager({
   onLocationsUpdated: handleLocationsUpdated
 });
 
-initAiSettingsManager();
+initAiSettingsManager({
+  onListingsUpdated: () => notifyMap("RADAR_DATA_UPDATED")
+});
 initMetroSettingsManager({
   postMapMessage
 });

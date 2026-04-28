@@ -19,24 +19,25 @@
         </header>
         <section id="rentalSection" class="embedded-section">
           <section class="card">
-            <h2>添加房源</h2>
+            <h2>手动添加</h2>
             <div class="form-grid">
               <label>
-                房源链接
+                房子网页链接（AI自动分析）
                 <input id="manualUrl" type="url" placeholder="https://..." />
               </label>
               <label class="full">
-                房源描述（选填）
+                手动输入描述
                 <textarea
                   id="manualText"
                   rows="4"
-                  placeholder="可选：粘贴房源文案、聊天记录、房东描述等"
+                  placeholder="可选：粘贴房子文案、聊天记录、房东描述等"
                 ></textarea>
               </label>
             </div>
             <div class="actions">
               <button id="analyzeBtn">AI分析</button>
               <button id="saveBtn" class="ghost" disabled>确认保存</button>
+              <button id="testFetchBtn" class="ghost" type="button">测试抓取</button>
               <button id="refreshBtn" class="ghost">刷新列表</button>
             </div>
             <p id="notice" class="notice"></p>
@@ -44,7 +45,39 @@
           </section>
 
           <section class="card">
-            <h2>房源列表</h2>
+            <h2>房源官网链接管理</h2>
+            <div class="form-grid">
+              <label class="full">
+                官网首页链接（只用于站点可用性检测）
+                <textarea
+                  id="sourceHomeLinksInput"
+                  rows="3"
+                  placeholder="例如：&#10;https://sz.zu.fang.com/&#10;https://sz.zu.fang.com/house-a21/"
+                ></textarea>
+              </label>
+            </div>
+            <div class="actions">
+              <button id="saveSourceHomeLinksBtn" type="button">添加官网首页</button>
+              <button id="discoverSourceQueryLinksBtn" class="ghost" type="button">自动发现查询种子页</button>
+              <button id="autoAnalyzeSourcesBtn" class="ghost" type="button">自动分析查询种子页</button>
+            </div>
+            <p id="sourceLinksNotice" class="notice"></p>
+            <div id="sourceLinksPreview" class="meta" style="display:none;"></div>
+            <div class="actions" style="justify-content:space-between;align-items:center;margin:12px 0 8px;">
+              <h3 style="margin:0;">官网首页列表</h3>
+            </div>
+            <div id="sourceHomeLinksList" class="listings"></div>
+            <div class="actions" style="justify-content:space-between;align-items:center;margin:12px 0 8px;">
+              <h3 style="margin:0;">查询种子页列表</h3>
+            </div>
+            <div id="sourceQueryLinksList" class="listings"></div>
+          </section>
+
+          <section class="card">
+            <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <h2 style="margin:0;">房子列表</h2>
+              <button id="testFetchListBtn" class="ghost" type="button">测试能否查找房子</button>
+            </div>
             <div class="table-filters">
               <input id="filterKeyword" type="text" placeholder="关键词：标题/区域/地铁" />
               <select id="filterStatus">

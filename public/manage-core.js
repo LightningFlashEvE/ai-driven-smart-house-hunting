@@ -93,12 +93,37 @@ function isLowConfidenceAnalysis(item) {
   return titleEmpty && missingCore && likelyBlocked;
 }
 
-function renderAnalyzePreview(previewEl, item) {
+  function renderAnalyzePreview(previewEl, item) {
   if (!previewEl) return;
   if (!item) {
     previewEl.style.display = "none";
     previewEl.innerHTML = "";
     return;
+  }
+
+  function renderSourceLinkPreview(previewEl, data) {
+    if (!previewEl) return;
+    if (!data) {
+      previewEl.style.display = "none";
+      previewEl.innerHTML = "";
+      return;
+    }
+    const verdict = data.fetchFriendly ? "可用于查找房子" : "不适合稳定查房";
+    previewEl.style.display = "block";
+    previewEl.innerHTML = `
+      <div><strong>网站查房测试结果</strong></div>
+      <div>站点：${esc(data.host || "-")}</div>
+      <div>结论：${esc(verdict)}</div>
+      <div>查房评分：${data.friendlinessScore || 0} / 100</div>
+      <div>发现详情页候选：${data.discoveredListingCount || 0}</div>
+      <div>当前链接像详情页：${data.isDirectListing ? "是" : "否"}</div>
+      <div>页面标题：${esc(data.title || "-")}</div>
+      <div>页面摘要：${esc(data.metaDescription || "-")}</div>
+      <div>正文提取长度：${data.extractedLength || 0}</div>
+      <div>说明：${esc(data.detail || "无")}</div>
+      <div style="margin-top:8px;"><strong>提取样本</strong></div>
+      <div>${esc(data.sample || "无")}</div>
+    `;
   }
   const rentText = item.rentMonthly ? `¥${item.rentMonthly}/月` : "未知";
   const areaText = item.areaSqm ?? "未知";
@@ -114,6 +139,7 @@ function renderAnalyzePreview(previewEl, item) {
   previewEl.innerHTML = `
     <div><strong>AI分析结果预览（未保存）</strong></div>
     <div>过程：${esc(extractionMode)} ｜ 说明：${esc(extractionNote)}</div>
+    <div>来源：${esc(item.sourceType === "ai" ? "AI" : "手动")}</div>
     <div>标题：${esc(item.title || "未命名房源")}</div>
     <div>租金：${rentText} ｜ 户型：${esc(item.layout || "未知")} ｜ 面积：${areaText}㎡</div>
     <div>区域：${esc(item.district || "-")} ${esc(item.bizcircle || "")}</div>
@@ -129,15 +155,26 @@ export function initRentalManager(options = {}) {
   const listingsEl = document.getElementById(options.listingsId || "listings");
   const analyzeBtn = document.getElementById(options.analyzeBtnId || "analyzeBtn");
   const saveBtn = document.getElementById(options.saveBtnId || "saveBtn");
+  const testFetchBtn = document.getElementById(options.testFetchBtnId || "testFetchBtn");
+  const testFetchListBtn = document.getElementById(options.testFetchListBtnId || "testFetchListBtn");
   const refreshBtn = document.getElementById(options.refreshBtnId || "refreshBtn");
   const analyzePreviewEl = document.getElementById(options.analyzePreviewId || "analyzePreview");
   const manualUrlEl = document.getElementById(options.manualUrlId || "manualUrl");
   const manualTextEl = document.getElementById(options.manualTextId || "manualText");
-  if (!noticeEl || !listingsEl || !analyzeBtn || !saveBtn || !refreshBtn || !manualUrlEl || !manualTextEl) {
+  const sourceHomeLinksInputEl = document.getElementById(options.sourceHomeLinksInputId || "sourceHomeLinksInput");
+  const saveSourceHomeLinksBtnEl = document.getElementById(options.saveSourceHomeLinksBtnId || "saveSourceHomeLinksBtn");
+  const discoverSourceQueryLinksBtnEl = document.getElementById(options.discoverSourceQueryLinksBtnId || "discoverSourceQueryLinksBtn");
+  const autoAnalyzeSourcesBtnEl = document.getElementById(options.autoAnalyzeSourcesBtnId || "autoAnalyzeSourcesBtn");
+  const sourceHomeLinksListEl = document.getElementById(options.sourceHomeLinksListId || "sourceHomeLinksList");
+  const sourceQueryLinksListEl = document.getElementById(options.sourceQueryLinksListId || "sourceQueryLinksList");
+  const sourceLinksNoticeEl = document.getElementById(options.sourceLinksNoticeId || "sourceLinksNotice");
+  const sourceLinksPreviewEl = document.getElementById(options.sourceLinksPreviewId || "sourceLinksPreview");
+  if (!noticeEl || !listingsEl || !analyzeBtn || !saveBtn || !refreshBtn || !manualUrlEl || !manualTextEl || !testFetchBtn || !testFetchListBtn || !sourceHomeLinksInputEl || !saveSourceHomeLinksBtnEl || !discoverSourceQueryLinksBtnEl || !autoAnalyzeSourcesBtnEl || !sourceHomeLinksListEl || !sourceQueryLinksListEl || !sourceLinksNoticeEl || !sourceLinksPreviewEl) {
     return null;
   }
 
   const setNotice = createNoticeHandler(noticeEl);
+  const setSourceLinksNotice = createNoticeHandler(sourceLinksNoticeEl);
   const onListingsUpdated = options.onListingsUpdated || (() => {});
   const renderMode = options.renderMode || (listingsEl.tagName === "TBODY" ? "table" : "cards");
   const pageSize = options.pageSize || DEFAULT_PAGE_SIZE;
@@ -155,6 +192,33 @@ export function initRentalManager(options = {}) {
   let analyzeProgressTimer = null;
   let allRows = [];
   let currentPage = 1;
+  let sourceHomeLinks = [];
+  let sourceQueryLinks = [];
+
+  function normalizeUrlLines(value) {
+    return String(value || "")
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  async function discoverQuerySeedLinks() {
+    discoverSourceQueryLinksBtnEl.disabled = true;
+    setSourceLinksNotice("正在根据官网首页自动发现查询种子页...");
+    try {
+      const data = await fetchJsonSafe("/api/settings/source-links/discover-query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" }
+      });
+      sourceQueryLinks = Array.isArray(data?.sourceQueryLinks) ? data.sourceQueryLinks : [];
+      renderSourceLinks();
+      setSourceLinksNotice(`已自动发现 ${sourceQueryLinks.length} 条查询种子页`);
+    } catch (error) {
+      setSourceLinksNotice(String(error.message || error), true);
+    } finally {
+      discoverSourceQueryLinksBtnEl.disabled = false;
+    }
+  }
 
   function startAnalyzeProgress(urlProvided) {
     if (analyzeProgressTimer) clearInterval(analyzeProgressTimer);
@@ -232,6 +296,96 @@ export function initRentalManager(options = {}) {
     renderUserListings(allRows);
   }
 
+  async function loadSourceLinks() {
+    const data = await fetchJsonSafe("/api/settings/source-links");
+    sourceHomeLinks = Array.isArray(data?.sourceHomeLinks) ? data.sourceHomeLinks : [];
+    sourceQueryLinks = Array.isArray(data?.sourceQueryLinks) ? data.sourceQueryLinks : [];
+    renderSourceLinks();
+  }
+
+  function renderSourceLinks() {
+    const renderItems = (listEl, urls, type) => {
+      if (!urls.length) {
+        listEl.innerHTML = `<div class="listing">暂无链接，先添加一条试试。</div>`;
+        return;
+      }
+      listEl.innerHTML = urls
+        .map((url, index) => {
+        let host = url;
+        try {
+          host = new URL(url).host;
+        } catch {}
+        return `
+          <article class="listing">
+            <div class="listing-top">
+              <h3 class="listing-title">${esc(host)}</h3>
+              <span class="pill">#${index + 1}</span>
+            </div>
+            <div class="meta"><div>${esc(url)}</div></div>
+            <div class="row-actions">
+              ${type === "query" ? `<button class="source-link-apply-btn" data-url="${esc(url)}" type="button">AI智能应用</button>` : ""}
+              <button class="ghost source-link-test-btn" data-type="${type}" data-url="${esc(url)}" type="button">${type === "query" ? "测试查房能力" : "测试站点可用性"}</button>
+              <button class="ghost source-link-delete-btn" data-type="${type}" data-url="${esc(url)}" type="button">删除</button>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+    };
+
+    renderItems(sourceHomeLinksListEl, sourceHomeLinks, "home");
+    renderItems(sourceQueryLinksListEl, sourceQueryLinks, "query");
+
+    document.querySelectorAll(".source-link-apply-btn").forEach((element) => {
+      element.addEventListener("click", async () => {
+        const url = element.getAttribute("data-url");
+        element.disabled = true;
+        setSourceLinksNotice("正在根据该官网链接推荐附近房子并加入房子列表...");
+        try {
+          const data = await fetchJsonSafe("/api/rental/auto-analyze-source-link", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url })
+          });
+          setSourceLinksNotice(
+            `AI智能应用完成：发现 ${data.crawledCount || 0} 条详情链接，分析 ${data.analyzedCount || 0} 条，加入房子列表 ${data.savedCount || 0} 条`
+          );
+          await loadUserListings();
+          onListingsUpdated();
+        } catch (error) {
+          setSourceLinksNotice(String(error.message || error), true);
+        } finally {
+          element.disabled = false;
+        }
+      });
+    });
+    document.querySelectorAll(".source-link-test-btn").forEach((element) => {
+      element.addEventListener("click", () =>
+        testFetchFriendliness(
+          element.getAttribute("data-url"),
+          element.getAttribute("data-type") === "home" ? "home" : "source"
+        )
+      );
+    });
+    document.querySelectorAll(".source-link-delete-btn").forEach((element) => {
+      element.addEventListener("click", async () => {
+        const url = element.getAttribute("data-url");
+        const type = element.getAttribute("data-type");
+        try {
+          await fetchJsonSafe("/api/settings/source-links/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url, type })
+          });
+          setSourceLinksNotice("官网链接已删除");
+          await loadSourceLinks();
+        } catch (error) {
+          setSourceLinksNotice(String(error.message || error), true);
+        }
+      });
+    });
+  }
+
   async function updateStatus(id, status) {
     await fetchJsonSafe(`/api/rental/candidates/${id}/status`, {
       method: "PATCH",
@@ -242,6 +396,116 @@ export function initRentalManager(options = {}) {
 
   async function deleteListing(id) {
     await fetchJsonSafe(`/api/rental/candidates/${id}`, { method: "DELETE" });
+  }
+
+  async function saveSourceLinks(type) {
+    const inputEl = sourceHomeLinksInputEl;
+    const saveBtnEl = saveSourceHomeLinksBtnEl;
+    const currentLinks = sourceHomeLinks;
+    const newLinks = normalizeUrlLines(inputEl.value);
+    if (!newLinks.length) return setSourceLinksNotice("请先输入至少一个官网链接", true);
+    saveBtnEl.disabled = true;
+    setSourceLinksNotice("正在保存官网链接...");
+    try {
+      const merged = Array.from(new Set([...currentLinks, ...newLinks]));
+      await fetchJsonSafe("/api/settings/source-links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type, sourceLinks: merged })
+      });
+      inputEl.value = "";
+      setSourceLinksNotice(`已保存 ${newLinks.length} 条链接`);
+      await loadSourceLinks();
+      await discoverQuerySeedLinks();
+    } catch (error) {
+      setSourceLinksNotice(String(error.message || error), true);
+    } finally {
+      saveBtnEl.disabled = false;
+    }
+  }
+
+  async function testFetchFriendliness(inputUrl, context = "manual") {
+    const sourceInputUrl =
+      inputUrl ||
+      (context === "source" || context === "home"
+        ? normalizeUrlLines(context === "home" ? sourceHomeLinksInputEl.value : "")[0] ||
+          (context === "home" ? sourceHomeLinks[0] : sourceQueryLinks[0]) ||
+          ""
+        : manualUrlEl.value);
+    const url = String(sourceInputUrl || "").trim();
+    if (!url) {
+      if (context === "source") {
+        return setSourceLinksNotice("请先填写或选择查询种子页链接，再测试能否查找房子", true);
+      }
+      if (context === "home") {
+        return setSourceLinksNotice("请先填写或选择官网首页链接，再测试站点可用性", true);
+      }
+      return setNotice("请先填写房子网页链接，再测试抓取情况", true);
+    }
+    testFetchBtn.disabled = true;
+    testFetchListBtn.disabled = true;
+    if (context === "source") {
+      setSourceLinksNotice("正在测试这个查询页能否查找房子...");
+      renderSourceLinkPreview(sourceLinksPreviewEl, null);
+    } else if (context === "home") {
+      setSourceLinksNotice("正在测试官网首页是否可访问并适合作为入口...");
+      renderSourceLinkPreview(sourceLinksPreviewEl, null);
+    } else {
+      setNotice("正在测试当前房子网页链接抓取情况...");
+    }
+    try {
+      const data = await fetchJsonSafe("/api/rental/test-source-fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url })
+      });
+      const verdict =
+        context === "home"
+          ? data.fetchFriendly
+            ? "官网可用"
+            : "官网不适合作为入口"
+          : data.fetchFriendly
+            ? "可查找房子"
+            : "不适合查房";
+      const summary =
+        `测试结果：${verdict} ｜ 发现详情页 ${data.discoveredListingCount || 0} ｜ 查房评分 ${data.friendlinessScore || 0}` +
+        `${data.isDirectListing ? " ｜ 当前链接像详情页" : ""}`;
+      if (context === "source" || context === "home") {
+        setSourceLinksNotice(summary, !data.fetchFriendly);
+        renderSourceLinkPreview(sourceLinksPreviewEl, {
+          ...data,
+          fetchFriendly: data.fetchFriendly,
+          friendlinessScore: data.friendlinessScore,
+          detail:
+            context === "home"
+              ? `官网首页测试：${data.detail}`
+              : `查询种子页测试：${data.detail}`
+        });
+      } else if (analyzePreviewEl) {
+        setNotice(summary, !data.fetchFriendly);
+        analyzePreviewEl.style.display = "block";
+        analyzePreviewEl.innerHTML = `
+          <div><strong>当前房子网页抓取测试</strong></div>
+          <div>站点：${esc(data.host || "-")}</div>
+          <div>结论：${esc(verdict)}</div>
+          <div>抓取评分：${data.friendlinessScore || 0} / 100</div>
+          <div>正文长度：${data.extractedLength || 0}</div>
+          <div>详情页候选数：${data.discoveredListingCount || 0}</div>
+          <div>详情页直达：${data.isDirectListing ? "是" : "否"}</div>
+          <div>标题：${esc(data.title || "-")}</div>
+          <div>摘要：${esc(data.metaDescription || "-")}</div>
+          <div>说明：${esc(data.detail || "无")}</div>
+          <div style="margin-top:8px;"><strong>提取样本</strong></div>
+          <div>${esc(data.sample || "无")}</div>
+        `;
+      }
+    } catch (error) {
+      if (context === "source") setSourceLinksNotice(String(error.message || error), true);
+      else setNotice(String(error.message || error), true);
+    } finally {
+      testFetchBtn.disabled = false;
+      testFetchListBtn.disabled = false;
+    }
   }
 
   function bindRowActions() {
@@ -296,7 +560,7 @@ export function initRentalManager(options = {}) {
             <td>${esc(item.layout || "未知")} / ${areaText}㎡</td>
             <td>${esc(item.district || "-")} ${esc(item.bizcircle || "")}</td>
             <td>${esc(formatDateTime(item.createdAt))}</td>
-            <td>${esc(item.decision || "谨慎")} / ${item.score ?? 0}</td>
+            <td>${esc(item.decision || "谨慎")} / ${item.score ?? 0}<div class="table-sub">${esc(item.sourceType === "ai" ? "AI" : "手动")}</div></td>
             <td><select data-id="${item.id}" class="status-select">${STATUS_OPTIONS.map((status) => `<option value="${status}" ${status === item.status ? "selected" : ""}>${status}</option>`).join("")}</select></td>
             <td><button class="ghost delete-btn" data-id="${item.id}">删除</button></td>
           </tr>
@@ -325,7 +589,7 @@ export function initRentalManager(options = {}) {
           <article class="listing">
             <div class="listing-top">
               <h3 class="listing-title">${esc(item.title || "未命名房源")}</h3>
-              <span class="pill">${esc(item.decision || "谨慎")} · ${item.score ?? 0}分</span>
+              <span class="pill">${esc(item.decision || "谨慎")} · ${item.score ?? 0}分 · ${esc(item.sourceType === "ai" ? "AI" : "手动")}</span>
             </div>
             <div class="meta">
               <div>租金：${rentText} ｜ 户型：${esc(item.layout || "未知")} ｜ 面积：${item.areaSqm ?? "未知"}㎡</div>
@@ -387,7 +651,8 @@ export function initRentalManager(options = {}) {
       pendingAnalyzedCandidate = {
         ...data,
         sourceUrl: url || data.sourceUrl || null,
-        rawText: rawText || ""
+        rawText: rawText || "",
+        sourceType: "manual"
       };
       const lowConfidence = isLowConfidenceAnalysis(pendingAnalyzedCandidate);
       saveBtn.disabled = lowConfidence;
@@ -419,7 +684,7 @@ export function initRentalManager(options = {}) {
       const data = await fetchJsonSafe("/api/rental/candidates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(pendingAnalyzedCandidate)
+        body: JSON.stringify({ ...pendingAnalyzedCandidate, sourceType: "manual" })
       });
       setNotice(`已保存：${data.title || "未命名房源"}`);
       manualTextEl.value = "";
@@ -436,6 +701,29 @@ export function initRentalManager(options = {}) {
 
   analyzeBtn.addEventListener("click", analyzeManualListing);
   saveBtn.addEventListener("click", saveAnalyzedListing);
+  testFetchBtn.addEventListener("click", () => testFetchFriendliness("", "manual"));
+  testFetchListBtn.addEventListener("click", () => testFetchFriendliness("", "source"));
+  saveSourceHomeLinksBtnEl.addEventListener("click", () => saveSourceLinks("home"));
+  discoverSourceQueryLinksBtnEl.addEventListener("click", discoverQuerySeedLinks);
+  autoAnalyzeSourcesBtnEl.addEventListener("click", async () => {
+    autoAnalyzeSourcesBtnEl.disabled = true;
+    setSourceLinksNotice("正在抓取官网链接并自动分析代表房源...");
+    try {
+      const data = await fetchJsonSafe("/api/rental/auto-analyze-sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" }
+      });
+      setSourceLinksNotice(
+        `自动分析完成：发现 ${data.crawledCount || 0} 条详情链接，分析 ${data.analyzedCount || 0} 条，入库 ${data.savedCount || 0} 条代表房源`
+      );
+      await loadUserListings();
+      onListingsUpdated();
+    } catch (error) {
+      setSourceLinksNotice(String(error.message || error), true);
+    } finally {
+      autoAnalyzeSourcesBtnEl.disabled = false;
+    }
+  });
   refreshBtn.addEventListener("click", loadUserListings);
 
   [filterKeywordEl, filterStatusEl, filterDecisionEl, filterLayoutEl, filterPriceRangeEl, sortByEl]
@@ -467,6 +755,7 @@ export function initRentalManager(options = {}) {
   }
 
   loadUserListings().catch((error) => setNotice(String(error.message || error), true));
+  loadSourceLinks().catch((error) => setSourceLinksNotice(String(error.message || error), true));
   return { loadUserListings };
 }
 
