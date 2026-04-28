@@ -134,8 +134,35 @@ function extractTextFromHtml(html) {
   $("script, style, noscript, iframe, svg").remove();
   const title = normalizeText($("title").first().text());
   const h1 = normalizeText($("h1").first().text());
-  const main = normalizeText($("main").text() || $("article").text() || $("body").text());
-  return clipText([title, h1, main].filter(Boolean).join("\n"));
+  const metaDescription = normalizeText(
+    $('meta[name="description"]').attr("content") || $('meta[name="Description"]').attr("content")
+  );
+
+  const focusedSelectors = [
+    ".title",
+    ".zf_new_title",
+    ".trl-item1",
+    ".trl-item2",
+    ".house-info",
+    ".house-detail",
+    ".fyms_con",
+    ".peitao",
+    ".rcont"
+  ];
+  const focusedText = focusedSelectors
+    .map((selector) => normalizeText($(selector).first().text()))
+    .filter(Boolean)
+    .join("\n");
+
+  const articleText = normalizeText($("main").text() || $("article").text());
+  const bodyText = normalizeText($("body").text());
+  const hasStructuredSummary = Boolean(title || h1 || metaDescription || focusedText);
+  const fallbackText = hasStructuredSummary ? "" : clipText(articleText || bodyText, 1200);
+
+  return clipText(
+    [title, h1, metaDescription, focusedText, fallbackText].filter(Boolean).join("\n"),
+    2500
+  );
 }
 
 async function fetchListingTextByHttp(url) {
