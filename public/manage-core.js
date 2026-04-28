@@ -42,6 +42,14 @@ async function fetchJsonSafe(url, options = {}) {
   return data;
 }
 
+async function updateSourceSite(id, sourceSite) {
+  await fetchJsonSafe(`/api/rental/candidates/${id}/source-site`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sourceSite })
+  });
+}
+
 async function streamAnalyze(payload, onEvent) {
   const response = await fetch("/api/rental/analyze-stream", {
     method: "POST",
@@ -140,6 +148,7 @@ function isLowConfidenceAnalysis(item) {
     <div><strong>AI分析结果预览（未保存）</strong></div>
     <div>过程：${esc(extractionMode)} ｜ 说明：${esc(extractionNote)}</div>
     <div>来源：${esc(item.sourceType === "ai" ? "AI" : "手动")}</div>
+    <div>站点：${esc(item.sourceSite || "-")}</div>
     <div>标题：${esc(item.title || "未命名房源")}</div>
     <div>租金：${rentText} ｜ 户型：${esc(item.layout || "未知")} ｜ 面积：${areaText}㎡</div>
     <div>区域：${esc(item.district || "-")} ${esc(item.bizcircle || "")}</div>
@@ -521,6 +530,19 @@ export function initRentalManager(options = {}) {
       });
     });
 
+    document.querySelectorAll(".source-site-input").forEach((element) => {
+      element.addEventListener("change", async (event) => {
+        try {
+          await updateSourceSite(event.target.getAttribute("data-id"), event.target.value.trim());
+          setNotice("来源已保存");
+          await loadUserListings();
+          onListingsUpdated();
+        } catch (error) {
+          setNotice(String(error.message || error), true);
+        }
+      });
+    });
+
     document.querySelectorAll(".delete-btn").forEach((element) => {
       element.addEventListener("click", async () => {
         try {
@@ -542,7 +564,7 @@ export function initRentalManager(options = {}) {
     const pageRows = rows.slice(start, start + pageSize);
 
     if (!pageRows.length) {
-      listingsEl.innerHTML = `<tr><td colspan="8">暂无匹配数据</td></tr>`;
+      listingsEl.innerHTML = `<tr><td colspan="9">暂无匹配数据</td></tr>`;
       if (pageInfoEl) pageInfoEl.textContent = `第 ${currentPage} / ${totalPages} 页`;
       if (prevPageBtnEl) prevPageBtnEl.disabled = currentPage <= 1;
       if (nextPageBtnEl) nextPageBtnEl.disabled = currentPage >= totalPages;
@@ -561,6 +583,7 @@ export function initRentalManager(options = {}) {
             <td>${esc(item.district || "-")} ${esc(item.bizcircle || "")}</td>
             <td>${esc(formatDateTime(item.createdAt))}</td>
             <td>${esc(item.decision || "谨慎")} / ${item.score ?? 0}<div class="table-sub">${esc(item.sourceType === "ai" ? "AI" : "手动")}</div></td>
+            <td><input class="source-site-input" data-id="${item.id}" value="${esc(item.sourceSite || "")}" placeholder="如：自如/58同城" list="sourceSiteOptions" /></td>
             <td><select data-id="${item.id}" class="status-select">${STATUS_OPTIONS.map((status) => `<option value="${status}" ${status === item.status ? "selected" : ""}>${status}</option>`).join("")}</select></td>
             <td><button class="ghost delete-btn" data-id="${item.id}">删除</button></td>
           </tr>
@@ -594,6 +617,7 @@ export function initRentalManager(options = {}) {
             <div class="meta">
               <div>租金：${rentText} ｜ 户型：${esc(item.layout || "未知")} ｜ 面积：${item.areaSqm ?? "未知"}㎡</div>
               <div>区域：${esc(item.district || "-")} ${esc(item.bizcircle || "")} ｜ 地铁：${esc(item.metroStation || "-")} ${esc(item.metroDistanceText || "")}</div>
+              <div>来源：${esc(item.sourceSite || "-")}</div>
               <div>状态：${esc(item.status || "待筛选")} ｜ 更新时间：${esc(item.updatedAt || "")}</div>
               <div>分析：${esc(item.analysis || "")}</div>
             </div>

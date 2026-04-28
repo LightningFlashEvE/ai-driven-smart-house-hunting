@@ -16,10 +16,11 @@ import {
   insertCompanyLocation,
   listCompanyLocations,
   listRentalCandidates,
+  updateRentalCandidateSourceSite,
   updateRentalCandidateStatus
 } from "./lib/db.js";
 import { analyzeRentalCandidate } from "./lib/rental-analysis.js";
-import { clipText, normalizeText } from "./lib/text.js";
+import { clipText, inferSourceSiteFromUrl, normalizeText } from "./lib/text.js";
 
 const app = express();
 
@@ -679,6 +680,9 @@ app.post("/api/rental/analyze-stream", async (req, res) => {
 app.post("/api/rental/candidates", (req, res) => {
   try {
     const item = { ...(req.body || {}), sourceType: req.body?.sourceType || "manual" };
+    if (!item.sourceSite) {
+      item.sourceSite = inferSourceSiteFromUrl(item.sourceUrl) || null;
+    }
     const id = insertCandidate(db, item);
     res.json({ id, ...item });
   } catch (error) {
@@ -826,6 +830,16 @@ app.patch("/api/rental/candidates/:id/status", (req, res) => {
 
   updateRentalCandidateStatus(db, id, status);
 
+  res.json({ ok: true });
+});
+
+app.patch("/api/rental/candidates/:id/source-site", (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) {
+    return res.status(400).json({ error: "无效 ID" });
+  }
+  const sourceSite = String(req.body?.sourceSite || "").trim();
+  updateRentalCandidateSourceSite(db, id, sourceSite || null);
   res.json({ ok: true });
 });
 
