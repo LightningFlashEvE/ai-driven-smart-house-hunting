@@ -150,6 +150,44 @@ body {
   grid-column: 1 / -1;
 }
 
+.metro-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px 12px;
+  margin-top: 12px;
+}
+
+.metro-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #334155;
+  border-radius: 10px;
+  background: #0b1220;
+  color: #cbd5e1;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.metro-option input {
+  appearance: auto;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  accent-color: #22d3ee;
+  flex-shrink: 0;
+}
+
+.metro-option span {
+  line-height: 1.2;
+}
+
 input,
 textarea,
 select {

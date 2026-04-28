@@ -1,0 +1,11 @@
+services:
+  rental-radar:
+    build: .
+    container_name: rental-radar
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data

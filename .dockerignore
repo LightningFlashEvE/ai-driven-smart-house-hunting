@@ -1,0 +1,11 @@
+node_modules
+.git
+.gitignore
+.env
+npm-debug.log*
+data/*.sqlite
+data/ai-settings.json
+data/resolve-company.log
+data/server.out.log
+data/server.err.log
+docs/screenshot-home.png

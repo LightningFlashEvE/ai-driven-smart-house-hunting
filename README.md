@@ -41,10 +41,74 @@ MINIMAX_BASE_URL=https://api.minimaxi.com/v1
 可选高德配置（后端地址解析）：
 
 ```env
-AMAP_WEB_KEY=你的高德Web服务Key
+AMAP_WEB_KEY=你的高德 Web 服务 Key
+AMAP_JS_KEY=你的高德 JS API Key
+AMAP_SECURITY_JS_CODE=你的高德安全密钥
 ```
 
-若未配置会使用项目内默认值（仅建议本地开发使用）。
+说明：
+
+- `AMAP_WEB_KEY` 用于后端地址解析接口
+- `AMAP_JS_KEY` 和 `AMAP_SECURITY_JS_CODE` 用于前端地图页的地铁高亮和地理编码
+- 现在不再内置默认高德密钥，部署时需要显式配置
+
+## Docker 部署
+
+当前 Docker 部署不依赖 `playwright` 运行时，直接使用普通 Node 镜像即可。
+
+### 1. 准备环境变量
+
+复制一份环境变量模板：
+
+```bash
+cp .env.example .env
+```
+
+然后按你的服务器配置填写 `.env`。
+
+### 2. 构建并启动
+
+```bash
+docker compose up -d --build
+```
+
+如果你的服务器没有安装新版 `docker compose` 子命令，也可以使用旧版：
+
+```bash
+docker-compose up -d --build
+```
+
+启动后访问：
+
+- [http://localhost:3000](http://localhost:3000)
+
+### 3. 数据持久化
+
+- SQLite 数据库保存在容器内 `/app/data`
+- `compose.yaml` 已将宿主机 `./data` 挂载到容器 `/app/data`
+- 重建容器不会丢失数据库和 AI 设置
+
+### 4. 常用命令
+
+查看日志：
+
+```bash
+docker compose logs -f
+```
+
+停止服务：
+
+```bash
+docker compose down
+```
+
+重新构建：
+
+```bash
+docker compose up -d --build
+```
+
+首次部署建议放行服务器的 `3000` 端口，或者把 `compose.yaml` 里的左侧端口改成你服务器实际对外开放的端口。
 
 ## 技术栈
 
@@ -52,4 +116,4 @@ AMAP_WEB_KEY=你的高德Web服务Key
 - SQLite（better-sqlite3）
 - Leaflet + AMap
 - MiniMax（OpenAI 兼容接口）
-- Playwright / Cheerio（网页文本提取）
+- Cheerio / HTTP 抓取（网页文本提取）

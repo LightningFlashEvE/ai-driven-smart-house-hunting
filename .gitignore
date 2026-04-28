@@ -3,4 +3,6 @@ node_modules/
 data/*.sqlite
 data/ai-settings.json
 data/resolve-company.log
+data/server.out.log
+data/server.err.log
 npm-debug.log*

@@ -6,11 +6,33 @@
 <title>深圳文昌南街租房地图 | 单间与两房一厅一卫</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script>
-  window._AMapSecurityConfig = {
-    securityJsCode: "75145cf6c59c608013e3bdf934d83681"
-  };
+  window.__amapReadyPromise = (async () => {
+    try {
+      const response = await fetch("/api/public-config", { cache: "no-store" });
+      const config = await response.json();
+      if (!response.ok) throw new Error("读取高德配置失败");
+
+      const amapJsKey = String(config?.amapJsKey || "").trim();
+      const amapSecurityJsCode = String(config?.amapSecurityJsCode || "").trim();
+      if (!amapJsKey || !amapSecurityJsCode) {
+        console.warn("高德地图配置缺失，地铁高亮和地址编码功能将不可用。");
+        return;
+      }
+
+      window._AMapSecurityConfig = { securityJsCode: amapSecurityJsCode };
+      await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(amapJsKey)}&plugin=AMap.LineSearch,AMap.Geocoder`;
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("高德地图脚本加载失败"));
+        document.head.appendChild(script);
+      });
+    } catch (error) {
+      console.warn("高德地图初始化失败:", error);
+    }
+  })();
 </script>
-<script src="https://webapi.amap.com/maps?v=2.0&key=cb886bebf84deb99c0feb9076b252398&plugin=AMap.LineSearch,AMap.Geocoder"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap" rel="stylesheet">
 <style>
@@ -238,6 +260,7 @@
   </div>
 </div>
 <script>
+const amapReady = window.__amapReadyPromise || Promise.resolve();
 const CENTER=[22.5382,113.9855];
 const COMPANY_CENTER=[22.5379,113.9866];
 // 西乡参考点（偏西侧地铁片区），用于确定最大圈边界
@@ -567,23 +590,26 @@ function searchMetroLine(lineSearch, option, draw = true) {
       const lineInfos = rawLineInfos.filter((line) => {
         const stops = Array.isArray(line?.via_stops) ? line.via_stops : [];
         if (!stops.length) return false;
-        return stops.some((stop) => isShenzhenStop(stop));
+        const shenzhenStops = stops.filter((stop) => isShenzhenStop(stop));
+        if (!shenzhenStops.length) return false;
+        if (option.station) {
+          return shenzhenStops.some((stop) => String(stop?.name || "").includes(option.station));
+        }
+        return shenzhenStops.length >= 2;
       });
       if (!lineInfos.length) return resolve();
+      const chosenLine = pickBestLineInfo({ lineInfo: lineInfos }, option.station);
+      if (!chosenLine) return resolve();
+      const chosenStops = Array.isArray(chosenLine?.via_stops)
+        ? chosenLine.via_stops.filter((stop) => isShenzhenStop(stop))
+        : [];
+      if (!chosenStops.length) return resolve();
       if (draw) {
-        lineInfos.forEach((line) => {
-          const path = Array.isArray(line?.path) ? line.path : [];
-          addMetroPath(path, option.color, option.glow);
-        });
+        const path = Array.isArray(chosenLine?.path) ? chosenLine.path : [];
+        addMetroPath(path, option.color, option.glow);
       }
-      const mergedStops = [];
-      lineInfos.forEach((line) => {
-        const stops = Array.isArray(line?.via_stops) ? line.via_stops : [];
-        stops.forEach((stop) => mergedStops.push(stop));
-      });
-      const stops = mergedStops;
-      metroLineStopsCache.set(option.key, stops);
-      if (draw) renderFocusedMetroStations(stops, option.name, option.color);
+      metroLineStopsCache.set(option.key, chosenStops);
+      if (draw) renderFocusedMetroStations(chosenStops, option.name, option.color);
       resolve();
     });
   });
@@ -729,10 +755,10 @@ async function loadCompanyMarkersFromServer() {
   await renderAiZones(latestAiRows);
 }
 
-loadCompanyMarkersFromServer().catch(() => {
+amapReady.finally(() => loadCompanyMarkersFromServer().catch(() => {
   companyCenters.length = 0;
   renderCommuteRings();
-});
+}));
 
 L.marker(XIXIANG_REF, {
   icon: L.divIcon({
